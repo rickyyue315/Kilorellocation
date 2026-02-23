@@ -1,6 +1,6 @@
 """
 庫存調貨建議系統 v2.4.0 - Streamlit應用程序
-支持十一模式ç³»çµ±ï¼šA(保守轉貨)/B(加強轉貨)/B2(附加B特別模式)/B3(附加Bè·¨OM特別模式)/C(重點補0)/C2(附加Cè·¨OM重點補0)/D(清貨轉貨)/E1(強制轉出)/E2(強制轉出跨OM)/F(目標優化)
+支持十一模式系統：A(保守轉貨)/B(加強轉貨)/B2(附加B特別模式)/B3(附加B跨OM特別模式)/C(重點補0)/C2(附加C跨OM重點補0)/D(清貨轉貨)/E1(強制轉出)/E2(強制轉出跨OM)/F(目標優化)
 新增:預設店舖資料(OM、Type等),當用戶上傳的Excel缺少這些資料時自動填充
 """
 
@@ -28,7 +28,7 @@ from data_processor import DataProcessor
 from business_logic import TransferLogic
 from excel_generator import ExcelGenerator
 
-# 資¨­ç½®æ—¥èªŒ
+# 配置日誌
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
@@ -124,7 +124,7 @@ st.set_page_config(
     initial_sidebar_state="expanded"
 )
 
-# 配色方案(淺色模式ï¼‰
+# 配色方案(淺色模式）
 theme = {
     'bg_primary': '#FFFFFF',
     'bg_secondary': '#F8F9FA',
@@ -305,25 +305,25 @@ with st.sidebar:
     
     with st.expander("💡 核心功能", expanded=False):
         st.markdown("""
-        **九模式æ™ºèƒ½調貨系統:**
-        - ✅ A模式(保守轉貨) / B模式(加強轉貨)
-        - ✅ B2模式(附加B特別模式) / B3模式(附加Bè·¨OM特別模式)
-        - ✅ C模式(重點補0) / C2模式(附加Cè·¨OM重點補0)
-        - ✅ D模式(清貨轉貨) / E1模式(強制轉出) / E2模式(強制轉出跨OM) / F模式(目標優化)
+        **九模式智能調貨系統:**
+        - ✅ A模式(保守轉貨) / B模式(加強轉貨)
+        - ✅ B2模式(附加B特別模式) / B3模式(附加B跨OM特別模式)
+        - ✅ C模式(重點補0) / C2模式(附加C跨OM重點補0)
+        - ✅ D模式(清貨轉貨) / E1模式(強制轉出) / E2模式(強制轉出跨OM) / F模式(目標優化)
         
         **智能識別與匹配:**
         - ✅ ND/RF類型智慧識別
         - ✅ 優先順序調貨匹配
         - ✅ RF轉出限制控制
-        - ✅ è·¨OM配對支援(B3/C2/E/F模式ï¼‰
+        - ✅ 跨OM配對支援(B3/C2/E/F模式）
         
         **特殊功能:**
-        - ✅ D模式ï¼šé¿å…1件餘貨
-        - ✅ E1模式ï¼šæ¨™è¨˜å•†å"å¼·åˆ¶轉出(僅同OM)
-        - ✅ E2模式ï¼šæ¨™è¨˜å•†å"å¼·åˆ¶轉出(跨OM)
-        - ✅ F模式ï¼šTarget目標接收優先
-        - ✅ B2模式ï¼šæŽ¥æ"¶ç«¯ä¾éŠå®¢å€/混合型店舖優先排序
-        - ✅ B3/C2模式ï¼šè·¨OM配對規則(HD不能轉到HA/HB/HCï¼›Windy轉出只能到Windy)
+        - ✅ D模式：避免1件餘貨
+        - ✅ E1模式：標記商品強制轉出(僅同OM)
+        - ✅ E2模式：標記商品強制轉出(跨OM)
+        - ✅ F模式：Target目標接收優先
+        - ✅ B2模式：接收端依遊客區/混合型店舖優先排序
+        - ✅ B3/C2模式：跨OM配對規則(HD不能轉到HA/HB/HC；Windy轉出只能到Windy)
         
         **自動化功能:**
         - ✅ 預設店舖資料自動填充(OM、Type)
@@ -341,9 +341,9 @@ with st.sidebar:
            - 點擊瀏覽文件或拖放文件到上傳區域
            - 確保包含所有必需欄位
         
-        2. **選擇轉貨模式**
-           - 在側邊欄選擇適合的轉貨模式ï¼ˆA/B/B2/B3/C/C2/D/E/F)
-           - 查看模式èªªæ˜Žäº†è§£å"模式ç‰¹é»ž
+        2. **選擇轉貨模式**
+           - 在側邊欄選擇適合的轉貨模式（A/B/B2/B3/C/C2/D/E/F)
+           - 查看模式說明了解各模式特點
         
         3. **啟動分析**
            - 點擊「生成調貨建議」按鈕開始處理
@@ -390,63 +390,63 @@ with st.sidebar:
     
     st.caption(mode_descriptions[transfer_mode])
     
-    with st.expander("📋 詳細模式èªªæ˜Ž", expanded=False):
+    with st.expander("📋 詳細模式說明", expanded=False):
         st.markdown("""
-        ### 轉貨模式è©³è§£
+        ### 轉貨模式詳解
         
-        **A模式(保守轉貨)**
+        **A模式(保守轉貨)**
         - 轉出後剩餘庫存不低於安全庫存
         - 轉出類型為RF過剩轉出
-        - 適合保守型調貨ç­–ç•¥
+        - 適合保守型調貨策略
         
-        **B模式(加強轉貨)**
+        **B模式(加強轉貨)**
         - 轉出後剩餘庫存可能低於安全庫存
         - 轉出類型為RF加強轉出
         - 更積極地處理滯銷品
         
-        **B2模式(附加B特別模式)**
-        - ND店幫å…¨轉出
-        - Type=L在銷量≤2時全轉出(含RF),若銷量>2則回到B模式
-        - 其餘RF依B模式è¦å‰‡
+        **B2模式(附加B特別模式)**
+        - ND店幫全轉出
+        - Type=L在銷量≤2時全轉出(含RF),若銷量>2則回到B模式
+        - 其餘RF依B模式規則
         - 接收端依遊客區/混合型店舖優先級排序
         - 接收上限為Safety Stock的2倍
         
-        **B3模式(附加Bè·¨OM特別模式)**
+        **B3模式(附加B跨OM特別模式)**
         - 參照B2,但允許跨OM配對
         - HD不能轉到HA/HB/HC
         - Windy轉出只能到Windy,Windy可接收其他OM
         
-        **C模式(重點補0)**
+        **C模式(重點補0)**
         - 主要針對接收店幫
         - 當(SaSa Net Stock+Pending Received)≤1時
-        - 補充至該店幫çš"Safety或MOQ+1的數量(取最低值)
+        - 補充至該店幫的Safety或MOQ+1的數量(取最低值)
         
-        **C2模式(附加Cè·¨OM重點補0)**
-        - 參照C模式çš"轉出/接收邏輯
+        **C2模式(附加C跨OM重點補0)**
+        - 參照C模式的轉出/接收邏輯
         - 允許跨OM配對
         - HD不能轉到HA/HB/HC
         - Windy轉出只能到Windy,Windy可接收其他OM
         
-        **D模式(清貨轉貨)**
+        **D模式(清貨轉貨)**
         - 針對ND類型且無銷售記錄的店幫進行清貨
-        - 避免1件餘貨,確保轉出後剩餘庫存為0件或≥2ä»¶
+        - 避免1件餘貨,確保轉出後剩餘庫存為0件或≥2件
         - 轉出類型為ND清貨轉出
         
-        **E1模式(強制轉出)**
+        **E1模式(強制轉出)**
         - 針對標記為*ALL*的商品行,全數強制轉出
-        - 接收店幫為RF,上限為Safety Stockçš"2倍
+        - 接收店幫為RF,上限為Safety Stock的2倍
         - **僅同OM配對**,HD不能轉到HA/HB/HC
-        - 轉出類型為E模式å¼·åˆ¶轉出
+        - 轉出類型為E模式強制轉出
         
-        **E2模式(強制轉出跨OM)**
+        **E2模式(強制轉出跨OM)**
         - 針對標記為*ALL*的商品行,全數強制轉出
-        - 接收店幫為RF,上限為Safety Stockçš"2倍
+        - 接收店幫為RF,上限為Safety Stock的2倍
         - 優先同OM配對,**可跨OM**,HD不能轉到HA/HB/HC
-        - 轉出類型為E模式å¼·åˆ¶轉出
+        - 轉出類型為E模式強制轉出
         
-        **F模式(目標優化)**
+        **F模式(目標優化)**
         - Target欄位填數字作為優先接收目標
-        - 其他店幫按C模式è£œ0需求計算
+        - 其他店幫按C模式補0需求計算
         - 允許跨OM配對,HD不能轉到HA/HB/HC
         
         ---
@@ -455,8 +455,8 @@ with st.sidebar:
         
         - **RF過剩轉出**:轉出後剩餘庫存不會低於Safety Stock
         - **RF加強轉出**:轉出後剩餘庫存會低於Safety Stock
-        - **ND清貨轉出**:D模式ç‰¹æ®Šï¼ŒND店幫無銷售記錄時
-        - **E模式å¼·åˆ¶轉出**:E1/E2模式ç‰¹æ®Šï¼Œæ¨™è¨˜å•†å"å¼·åˆ¶轉出
+        - **ND清貨轉出**:D模式特殊，ND店幫無銷售記錄時
+        - **E模式強制轉出**:E1/E2模式特殊，標記商品強制轉出
         
         ### 接收條件說明
         
@@ -464,11 +464,11 @@ with st.sidebar:
         - SaSa Net Stock + Pending Received < Safety Stock 時需要調撥接收
         
         **特殊條件:**
-        - C/C2模式ï¼šç•¶(SaSa Net Stock+Pending Received)≤1時,補充至Safety或MOQ+1(取最低值)
-        - D模式ï¼šé¿å…1件餘貨規則
-        - E1模式ï¼šæ‰€æœ‰RF店幫可接收,上限為Safety Stockçš"2倍(僅同OM)
-        - E2模式ï¼šæ‰€æœ‰RF店幫可接收,上限為Safety Stockçš"2倍(可跨OM)
-        - B2/B3模式ï¼šæŽ¥æ"¶ä¸Šé™ç'ºSafety Stockçš"2倍,並累計追蹤接收量
+        - C/C2模式：當(SaSa Net Stock+Pending Received)≤1時,補充至Safety或MOQ+1(取最低值)
+        - D模式：避免1件餘貨規則
+        - E1模式：所有RF店幫可接收,上限為Safety Stock的2倍(僅同OM)
+        - E2模式：所有RF店幫可接收,上限為Safety Stock的2倍(可跨OM)
+        - B2/B3模式：接收上限為Safety Stock的2倍,並累計追蹤接收量
         - 接收優先級(B2/B3):遊客區店舖高銷量 → 混合型店舖高銷量 → 遊客區店舖高Safety → 混合型店舖高Safety
         """)
     
@@ -484,7 +484,7 @@ st.markdown("---")
 # 4.1. 資料上傳區塊
 st.markdown("### 📂 資料上傳")
 
-# 根據模式é¡¯ç¤ºè©³ç´°æ¬"位說明
+# 根據模式顯示詳細欄位說明
 if mode_code in ["A", "B", "C", "C2", "D"]:
     with st.expander("📋 必需欄位說明", expanded=False):
         st.markdown("""
@@ -510,7 +510,7 @@ elif mode_code in ["B2", "B3"]:
         - Last Month Sold Qty, MTD Sold Qty
         
         **⚠️ 特殊要求:**
-        - **Type 欄位**:Type=L 且銷量≤2 的店幫將被全轉出(即使是RF);若銷量>2 則按B模式è™•理
+        - **Type 欄位**:Type=L 且銷量≤2 的店幫將被全轉出(即使是RF);若銷量>2 則按B模式處理
         - **Type 說明**:Type=T 為遊客區店舖、Type=M 為混合型店舖;B2/B3接收優先級以此排序
         """)
 elif mode_code in ["E1", "E2"]:
@@ -527,8 +527,8 @@ elif mode_code in ["E1", "E2"]:
         
         **⚠️ 特殊要求:**
         - **ALL 欄位**:請在要強制轉出的商品行填寫任意非空值(例如:*、Y、ALL 等)
-        - E1/E2 模式åªæœƒè™•理標記的商品
-        - E1 模式åƒ…同OM配對,E2 模式å¯è·¨OM配對
+        - E1/E2 模式只會處理標記的商品
+        - E1 模式僅同OM配對,E2 模式可跨OM配對
         """)
 else:  # F: 目標優化
     with st.expander("📋 必需欄位說明", expanded=False):
@@ -544,7 +544,7 @@ else:  # F: 目標優化
         
         **⚠️ 特殊要求:**
         - **Target 欄位**:填數字代表該店幫的優先接收目標數量
-        - 未填Target的店幫會按C模式è£œ0需求計算
+        - 未填Target的店幫會按C模式補0需求計算
         """)
 
 uploaded_file = st.file_uploader(
@@ -583,16 +583,16 @@ if uploaded_file is not None:
             os.unlink(tmp_file_path)
             st.stop()
 
-        # B2/B3模式ï¼šå¿…須有Type欄位(不分大小寫)
+        # B2/B3模式：必須有Type欄位(不分大小寫)
         if mode_code in ["B2", "B3"]:
             original_columns = processing_stats['original_stats'].get('columns', [])
             has_type_column = any(col.upper() == 'TYPE' for col in original_columns)
             if not has_type_column:
-                st.error("❌ B2/B3模式å¿…須包含Type欄位(不分大小寫)。請確認Excel欄位後再上傳。")
+                st.error("❌ B2/B3模式必須包含Type欄位(不分大小寫)。請確認Excel欄位後再上傳。")
                 os.unlink(tmp_file_path)
                 st.stop()
         
-        # 清†è‡¨æ™'文件
+        # 清理臨時文件
         os.unlink(tmp_file_path)
         
         st.success("檔案上傳與數據預處理成功!")
@@ -607,18 +607,18 @@ if uploaded_file is not None:
         with col3:
             st.metric("店鋪數", df['Site'].nunique())
         
-        st.markdown("**資料樣本ï¼ˆå‰ 10 行)**")
+        st.markdown("**資料樣本（前 10 行)**")
         st.dataframe(df.head(10), use_container_width=True)
         
         # 4.3. 分析按鈕區塊
         st.markdown("---")
         st.markdown("### 🚀 分析與建議")
         
-        st.info(f"當前模式：**{transfer_mode}**")
+        st.info(f"當前模式:**{transfer_mode}**")
         
         if st.button("🎯 生成調貨建議", type="primary", use_container_width=True):
             progress_bar.progress(70, text="正在分析數據並生成建議...")
-            with st.spinner("演算法運行中，請稍候..."):
+            with st.spinner("演算法運行中,請稍候..."):
                 # 轉換模式名稱
                 mode_name_map = {
                     "A": "保守轉貨",
@@ -677,10 +677,10 @@ if uploaded_file is not None:
                 # 調貨建議表格
                 st.markdown("### 📋 調貨建議清單")
                 
-                # 準備顯示數æ"š
+                # 準備顯示數據
                 display_data = []
                 
-                # 創建一個字典來跟蹤æ¯å€‹åº—幫的累計轉出é‡
+                # 創建一個字典來跟蹤每個店幫的累計轉出量
                 cumulative_transfers = {}
                 
                 for rec in recommendations:
@@ -696,7 +696,7 @@ if uploaded_file is not None:
                         dest_safety = dest_data['Safety Stock'].iloc[0] if not dest_data.empty else 0
                         dest_moq = dest_data['MOQ'].iloc[0] if not dest_data.empty else 0
                         
-                        # 資¨ˆ算接收後的總貨量
+                        # 計算接收後的總貨量
                         dest_total_after = dest_stock + rec['Transfer Qty']
                         
                         # 創建店幫的唯一標識符
@@ -709,7 +709,7 @@ if uploaded_file is not None:
                         # 更新累計轉出量
                         cumulative_transfers[source_key] += rec['Transfer Qty']
                         
-                        # 資¨ˆ算累減後的庫存
+                        # 計算累減後的庫存
                         source_after_transfer_stock = source_stock - cumulative_transfers[source_key]
                         
                         display_data.append({
@@ -806,11 +806,11 @@ if uploaded_file is not None:
                     excel_generator = ExcelGenerator()
                     excel_path = excel_generator.generate_excel_file(recommendations, statistics)
                 
-                # 資®€å–Excel文件
+                # 資料讀取Excel文件
                 with open(excel_path, "rb") as file:
                     excel_data = file.read()
                 
-                # 清†æš«å­˜Excel文件
+                # 清除暫存Excel文件
                 try:
                     os.unlink(excel_path)
                 except OSError:
@@ -826,7 +826,7 @@ if uploaded_file is not None:
                 
                 progress_bar.progress(100, text="處理完畢!")
             else:
-                st.info("根據當前è¦å‰‡ï¼Œæ²'有生成任何調貨建議。")
+                st.info("根據當前規則，沒有生成任何調貨建議。")
                 progress_bar.progress(100, text="處理完畢!")
     
     except Exception as e:
@@ -836,7 +836,7 @@ if uploaded_file is not None:
         if 'progress_bar' in locals():
             progress_bar.progress(100, text="處理失敗!")
         
-        # 清†è‡¨æ™'文件
+        # 清理臨時文件
         if 'tmp_file_path' in locals() and os.path.exists(tmp_file_path):
             os.unlink(tmp_file_path)
 
