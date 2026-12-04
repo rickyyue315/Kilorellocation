@@ -210,6 +210,18 @@ with tab_system:
 
             st.success("檔案上載與數據預處理成功!")
 
+            source_format = processing_stats['processed_stats'].get('source_format', 'standard')
+            footer_rows_removed = processing_stats['processed_stats'].get('footer_rows_removed', 0)
+            if source_format == 'I14':
+                footer_note = f" 已自動剔除尾部 {footer_rows_removed} 列 Total／Applied filters 註腳。" if footer_rows_removed > 0 else ""
+                st.info(
+                    f"📥 已自動識別為 **I14 報表格式**並完成欄位轉換（淨庫存已扣除 Blocked Qty、在途已併入 On Order PO Qty、Supply Source 已對應代碼、MOQ 預設為 0）。{footer_note}"
+                )
+            elif footer_rows_removed > 0:
+                st.info(
+                    f"🧹 已自動剔除表格尾部 {footer_rows_removed} 列 Total 合計／Applied filters 註腳列（以 Column A 判定）。"
+                )
+
             invalid_rp_count = processing_stats['processed_stats'].get('invalid_rp_type_count', 0)
             if invalid_rp_count > 0:
                 invalid_rp_vals = processing_stats['processed_stats'].get('invalid_rp_types', [])

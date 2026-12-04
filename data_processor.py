@@ -47,6 +47,186 @@ class DataProcessor:
             'type_filled': 0,
             'sites_not_found': set()
         }
+        self._footer_rows_removed = 0
+        self._source_format = 'standard'
+
+    @staticmethod
+    def strip_trailing_summary_and_footer(df: pd.DataFrame) -> Tuple[pd.DataFrame, int]:
+        """
+        剔除表格尾部的 Total 合計列、Applied filters 註腳與尾部空白列。
+        一律以第一欄（Column A，iloc[:, 0]）判定，不依賴第一欄的欄位標題。
+        全部模式與檔案格式共用。
+        """
+        if df.empty or df.shape[1] == 0:
+            return df, 0
+
+        col_a = df.iloc[:, 0]
+        cut_idx = len(df)
+
+        while cut_idx > 0:
+            idx = cut_idx - 1
+            raw_val = col_a.iloc[idx]
+            val_str = "" if pd.isna(raw_val) else str(raw_val).strip()
+            val_lower = val_str.lower()
+
+            is_total = (val_lower == 'total')
+            is_applied_filters = val_lower.startswith('applied filters')
+            is_blank_row = (
+                val_lower == ''
+                and df.iloc[idx].map(lambda v: pd.isna(v) or str(v).strip() == '').all()
+            )
+
+            if is_total or is_applied_filters or is_blank_row:
+                cut_idx -= 1
+            else:
+                break
+
+        removed = len(df) - cut_idx
+        if removed > 0:
+            logger.info(f"已從表格尾部剔除 {removed} 列合計/註腳/空白列（以 Column A 判定）")
+            return df.iloc[:cut_idx].reset_index(drop=True), removed
+        return df, 0
+
+    @staticmethod
+    def _is_i14_format(df: pd.DataFrame) -> bool:
+        """偵測是否為 I14（Power BI By SKUxShop）匯出格式。"""
+        cols = set(df.columns)
+        required_i14 = {'SKU', 'Site Code', 'Shop Stock Qty (CM)', 'Adj. Safety Stock'}
+        return 'Article' not in cols and required_i14.issubset(cols)
+
+    @staticmethod
+    def _extract_i14_description(item_shop, sku_str: str, site_str: str) -> str:
+        """從 I14 的 Item_Shop 字串擷取商品描述（例：`(GIG) 111134902001-AGED GINGER...HC19-錦薈坊`）。"""
+        if pd.isna(item_shop):
+            return "N/A"
+        text = str(item_shop).strip()
+        if not text:
+            return "N/A"
+
+        # 擷取 `{SKU}-` 之後的段落
+        sku_marker = f"{sku_str}-"
+        if sku_str and sku_marker in text:
+            text = text.split(sku_marker, 1)[1]
+
+        # 切除 `{Site Code}-...` 尾部店舖段落
+        if site_str:
+            site_marker = f"{site_str}-"
+            pos = text.rfind(site_marker)
+            if pos != -1:
+                text = text[:pos]
+            elif text.endswith(site_str):
+                text = text[:-len(site_str)]
+
+        text = text.strip()
+        return text if text else "N/A"
+
+    def _normalize_i14_dataframe(self, df: pd.DataFrame) -> pd.DataFrame:
+        """將 I14 報表欄位標準化為系統共用欄位格式。"""
+        df = df.copy()
+
+        # SKU -> Article（處理因尾部註腳導致 pandas 讀成 float 如 111134902001.0 的情況）
+        def _clean_sku(val) -> str:
+            if pd.isna(val):
+                return ""
+            s = str(val).strip()
+            if s.endswith('.0') and s[:-2].isdigit():
+                s = s[:-2]
+            return s
+
+        sku_series = df['SKU'].map(_clean_sku)
+        site_series = df['Site Code'].fillna('').astype(str).str.strip().str.upper()
+
+        df['Article'] = sku_series
+        df['Site'] = site_series
+
+        # SaSa Net Stock = Shop Stock Qty (CM) - Shop Blocked Qty (CM)
+        shop_stock = pd.to_numeric(df['Shop Stock Qty (CM)'], errors='coerce').fillna(0)
+        if 'Shop Blocked Qty (CM)' in df.columns:
+            blocked_qty = pd.to_numeric(df['Shop Blocked Qty (CM)'], errors='coerce').fillna(0)
+            df['SaSa Net Stock'] = (shop_stock - blocked_qty).clip(lower=0)
+        else:
+            df['SaSa Net Stock'] = shop_stock
+
+        df['Safety Stock'] = df['Adj. Safety Stock']
+
+        # Pending Received = Shop Pending Receive (±7 days) + Shop On Order PO Qty (CM)
+        if 'Shop Pending Receive (±7 days)' in df.columns or 'Shop On Order PO Qty (CM)' in df.columns:
+            pending_recv = (
+                pd.to_numeric(df['Shop Pending Receive (±7 days)'], errors='coerce').fillna(0)
+                if 'Shop Pending Receive (±7 days)' in df.columns
+                else pd.Series(0, index=df.index)
+            )
+            on_order_po = (
+                pd.to_numeric(df['Shop On Order PO Qty (CM)'], errors='coerce').fillna(0)
+                if 'Shop On Order PO Qty (CM)' in df.columns
+                else pd.Series(0, index=df.index)
+            )
+            df['Pending Received'] = pending_recv + on_order_po
+        elif 'Pending Received' not in df.columns:
+            df['Pending Received'] = 0
+
+        # Supply Source 文字轉數值代碼（Vendor -> 1、Warehouse -> 2；保留既有數值如 1/2/4）
+        if 'Supply Source' in df.columns:
+            def _map_i14_supply_source(val):
+                if pd.isna(val):
+                    return None
+                s = str(val).strip()
+                if not s:
+                    return None
+                upper = s.upper()
+                if upper == 'VENDOR':
+                    return 1
+                if upper == 'WAREHOUSE':
+                    return 2
+                return val
+
+            df['Supply Source'] = df['Supply Source'].map(_map_i14_supply_source)
+
+        if 'Sold Qty (M-1)' in df.columns:
+            df['Last Month Sold Qty'] = df['Sold Qty (M-1)']
+        elif 'Last Month Sold Qty' not in df.columns:
+            df['Last Month Sold Qty'] = 0
+
+        if 'Sold Qty (CM - MTD)' in df.columns:
+            df['MTD Sold Qty'] = df['Sold Qty (CM - MTD)']
+        elif 'MTD Sold Qty' not in df.columns:
+            df['MTD Sold Qty'] = 0
+
+        if 'Sold Qty (M-2)' in df.columns and 'Last 2 Month Sold Qty' not in df.columns:
+            df['Last 2 Month Sold Qty'] = df['Sold Qty (M-2)']
+
+        if 'MOQ' not in df.columns:
+            df['MOQ'] = 0
+
+        # Shop Nature -> Type（僅在原檔沒有 Type 欄時套用）
+        has_existing_type = any(str(c).upper() == 'TYPE' for c in df.columns)
+        if not has_existing_type and 'Shop Nature' in df.columns:
+            nature_map = {
+                'TOURIST': 'T',
+                'MIX': 'M',
+                'NON TOURIST': 'L',
+                'NON-TOURIST': 'L',
+                'LOCAL': 'L',
+            }
+            df['Type'] = (
+                df['Shop Nature']
+                .fillna('')
+                .astype(str)
+                .str.strip()
+                .str.upper()
+                .map(lambda v: nature_map.get(v, ''))
+            )
+
+        # Article Description（由第一欄 Item_Shop 擷取）
+        if 'Article Description' not in df.columns and 'Article Long Text (60 Chars)' not in df.columns:
+            first_col = df.iloc[:, 0] if df.shape[1] > 0 else pd.Series([""] * len(df))
+            df['Article Description'] = [
+                self._extract_i14_description(item_shop, sku, site)
+                for item_shop, sku, site in zip(first_col, sku_series, site_series)
+            ]
+
+        logger.info(f"已識別為 I14 報表格式並完成欄位標準化（共 {len(df)} 筆）")
+        return df
     
     def fill_default_store_data(self, df: pd.DataFrame) -> pd.DataFrame:
         """
@@ -127,12 +307,23 @@ class DataProcessor:
             處理後的DataFrame
         """
         try:
-            dtype_dict = {'Article': str}
+            dtype_dict = {'Article': str, 'SKU': str}
             # calamine 引擎（Rust 實作）比 openpyxl 快 5-10 倍；若未安裝則 fallback
             try:
                 df = pd.read_excel(file_path_or_buffer, dtype=dtype_dict, engine='calamine')
             except Exception:
                 df = pd.read_excel(file_path_or_buffer, dtype=dtype_dict)
+
+            # 全部模式共用：剔除表格尾部的 Total 合計列與 Applied filters 註腳（以 Column A 判定，不依賴第一欄標題）
+            df, removed_footer_rows = self.strip_trailing_summary_and_footer(df)
+            self._footer_rows_removed = removed_footer_rows
+
+            # 自動偵測 I14 格式並轉換為系統標準欄位
+            if self._is_i14_format(df):
+                self._source_format = 'I14'
+                df = self._normalize_i14_dataframe(df)
+            else:
+                self._source_format = 'standard'
             
             # 驗證Article欄位為有效數字格式（1-12位數字）
             if 'Article' in df.columns:
@@ -519,6 +710,9 @@ class DataProcessor:
             'invalid_rp_types': [str(v) for v in getattr(self, '_invalid_rp_type_values', [])],
             'invalid_rp_type_count': int(getattr(self, '_invalid_rp_type_count', 0)),
             'blank_rp_type_count': int(getattr(self, '_blank_rp_type_count', 0)),
+            # 來源格式與尾部清理資訊
+            'source_format': str(getattr(self, '_source_format', 'standard')),
+            'footer_rows_removed': int(getattr(self, '_footer_rows_removed', 0)),
         }
         
         logger.info("數據預處理完成")

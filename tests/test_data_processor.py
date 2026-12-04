@@ -262,3 +262,144 @@ class TestPreprocessData:
         _, stats = processor.preprocess_data(io.BytesIO(buf))
         assert "invalid_rp_types" in stats["processed_stats"]
         assert "invalid_rp_type_count" in stats["processed_stats"]
+
+
+class TestTrailingFooterCleanup:
+    def test_strip_total_and_applied_filters_regardless_of_col_a_header(self, processor):
+        # 第一欄標題刻意改為任意名稱，驗證僅以 Column A (iloc[:, 0]) 判定
+        df = pd.DataFrame({
+            "Arbitrary_First_Col": [
+                "Row1",
+                "Row2",
+                "Total",
+                None,
+                "Applied filters:\nITEM_CODE is 111134902001",
+            ],
+            "Article": ["12345", "12345", "12345", None, None],
+            "OM": ["Ivy", "Ivy", "Ivy", None, None],
+            "RP Type": ["RF", "RF", "ND", None, None],
+            "Site": ["HA02", "HA06", "HA02", None, None],
+            "SaSa Net Stock": [10, 5, 15, None, None],
+            "Pending Received": [0, 0, 0, None, None],
+            "Safety Stock": [3, 3, 6, None, None],
+            "Last Month Sold Qty": [2, 1, 3, None, None],
+            "MTD Sold Qty": [1, 0, 1, None, None],
+            "MOQ": [1, 1, 2, None, None],
+        })
+        buf = _df_to_excel_bytes(df)
+        result_df, stats = processor.preprocess_data(io.BytesIO(buf))
+        assert len(result_df) == 2
+        assert stats["processed_stats"]["footer_rows_removed"] == 3
+        assert stats["processed_stats"]["source_format"] == "standard"
+
+    def test_strip_total_only_standard_format(self, processor):
+        df = pd.DataFrame({
+            "Article": ["12345", "12345", "TOTAL"],
+            "OM": ["Ivy", "Ivy", "Ivy"],
+            "RP Type": ["RF", "RF", "RF"],
+            "Site": ["HA02", "HA06", "HA02"],
+            "SaSa Net Stock": [10, 5, 15],
+            "Pending Received": [0, 0, 0],
+            "Safety Stock": [3, 3, 6],
+            "Last Month Sold Qty": [2, 1, 3],
+            "MTD Sold Qty": [1, 0, 1],
+            "MOQ": [1, 1, 2],
+        })
+        buf = _df_to_excel_bytes(df)
+        result_df, stats = processor.preprocess_data(io.BytesIO(buf))
+        assert len(result_df) == 2
+        assert stats["processed_stats"]["footer_rows_removed"] == 1
+
+
+class TestI14FormatSupport:
+    def _make_i14_df(self):
+        return pd.DataFrame({
+            "Item_Shop": [
+                "(GIG) 111134902001-AGED GINGER SHAMPOO, N/A, 600MLHC19-錦薈坊",
+                "(GIG) 111134902001-AGED GINGER SHAMPOO, N/A, 600MLHA02-駱克",
+                "(GIG) 111134902001-AGED GINGER SHAMPOO, N/A, 600MLHC67-新V City",
+                "Total",
+                None,
+                "Applied filters:\nITEM_CODE is 111134902001",
+            ],
+            "SKU": [111134902001, 111134902001, 111134902001, 111134902001, None, None],
+            "Site Code": ["HC19", "HA02", "HC67", "HA02", None, None],
+            "OM": ["HIPPO", "IVY", "HIPPO", "CANDY", None, None],
+            "Shop Nature": ["Non Tourist", "Tourist", "Mix", "Mix", None, None],
+            "RP Type": ["RF", "RF", "ND", "ND", None, None],
+            "Supply Source": ["Warehouse", "Vendor", "Warehouse", "Warehouse", None, None],
+            "Adj. Safety Stock": [8, 10, 0, 18, None, None],
+            "Shop Stock Qty (CM)": [20, 2, 5, 27, None, None],
+            "Shop Blocked Qty (CM)": [3, 5, 0, 8, None, None],
+            "Shop Pending Receive (±7 days)": [0, 1, 0, 1, None, None],
+            "Shop On Order PO Qty (CM)": [2, 4, 0, 6, None, None],
+            "Sold Qty (M-2)": [17, 7, 21, 45, None, None],
+            "Sold Qty (M-1)": [7, 1, 13, 21, None, None],
+            "Sold Qty (CM - MTD)": [5, 0, 1, 6, None, None],
+        })
+
+    def test_i14_auto_detect_and_mapping(self, processor):
+        buf = _df_to_excel_bytes(self._make_i14_df())
+        result_df, stats = processor.preprocess_data(io.BytesIO(buf))
+
+        assert len(result_df) == 3
+        assert stats["processed_stats"]["source_format"] == "I14"
+        assert stats["processed_stats"]["footer_rows_removed"] == 3
+        assert list(result_df["Article"]) == ["111134902001"] * 3
+        assert list(result_df["Site"]) == ["HC19", "HA02", "HC67"]
+        assert list(result_df["Type"]) == ["L", "T", "M"]
+        # 20 - 3 = 17, max(2 - 5, 0) = 0, 5 - 0 = 5
+        assert list(result_df["SaSa Net Stock"]) == [17, 0, 5]
+        # 0 + 2 = 2, 1 + 4 = 5, 0 + 0 = 0
+        assert list(result_df["Pending Received"]) == [2, 5, 0]
+        # Warehouse -> 2, Vendor -> 1
+        assert list(result_df["Supply source"]) == [2, 1, 2]
+        assert list(result_df["Safety Stock"]) == [8, 10, 0]
+        assert list(result_df["Last Month Sold Qty"]) == [7, 1, 13]
+        assert list(result_df["MTD Sold Qty"]) == [5, 0, 1]
+        assert list(result_df["Last 2 Month Sold Qty"]) == [17, 7, 21]
+        assert list(result_df["MOQ"]) == [0, 0, 0]
+        assert result_df["Article Description"].iloc[0] == "AGED GINGER SHAMPOO, N/A, 600ML"
+
+    def test_i14_vendor_supply_source_skips_d001_return(self, processor):
+        from business_logic import TransferLogic
+        df = pd.DataFrame({
+            "Item_Shop": [
+                "(GIG) 111134902001-TESTHC19-錦薈坊",
+                "(GIG) 111134902001-TESTHA02-駱克",
+            ],
+            "SKU": [111134902001, 111134902001],
+            "Site Code": ["HC19", "HA02"],
+            "OM": ["HIPPO", "IVY"],
+            "Shop Nature": ["Non Tourist", "Tourist"],
+            "RP Type": ["ND", "ND"],
+            "Supply Source": ["Vendor", "Warehouse"],
+            "Adj. Safety Stock": [0, 0],
+            "Shop Stock Qty (CM)": [5, 5],
+            "Shop Blocked Qty (CM)": [0, 0],
+            "Shop Pending Receive (±7 days)": [0, 0],
+            "Shop On Order PO Qty (CM)": [0, 0],
+            "Sold Qty (M-2)": [0, 0],
+            "Sold Qty (M-1)": [0, 0],
+            "Sold Qty (CM - MTD)": [0, 0],
+        })
+        buf = _df_to_excel_bytes(df)
+        processed_df, _ = processor.preprocess_data(io.BytesIO(buf))
+        tl = TransferLogic()
+        recs = tl.generate_transfer_recommendations(processed_df, "精簡SKU(退D001)")
+        # Vendor (1) 不可退 D001；Warehouse (2) 應退 D001
+        d001_sources = [r["Transfer Site"] for r in recs if r["Receive Site"] == "D001"]
+        assert "HC19" not in d001_sources
+        assert "HA02" in d001_sources
+
+    def test_real_i14_sample_file_end_to_end(self, processor):
+        sample_path = os.path.join(ROOT_DIR, "By SKUxShop_GIG111134902001_04Dec2026.xlsx")
+        if not os.path.exists(sample_path):
+            pytest.skip("Sample I14 file not present")
+        result_df, stats = processor.preprocess_data(sample_path)
+        assert len(result_df) == 92
+        assert stats["processed_stats"]["source_format"] == "I14"
+        assert stats["processed_stats"]["footer_rows_removed"] == 3
+        assert result_df["Article"].nunique() == 1
+        assert result_df["Article"].iloc[0] == "111134902001"
+        assert result_df["Article Description"].iloc[0] == "AGED GINGER SHAMPOO, N/A, 600ML"
