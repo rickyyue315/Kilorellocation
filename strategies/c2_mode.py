@@ -29,17 +29,29 @@ class C2ModeStrategy(BaseMatchStrategy):
         receive_sites = set()
         received_qty_by_site = {}
 
-        rounds = [
+        has_priority_dests = any(d.get('priority') == 0 for d in temp_destinations)
+        rounds = []
+        if has_priority_dests:
+            rounds.append((1, 0, None))
+        rounds.extend([
             (1, 1, '重點補0'),
             (1, 1, None),
             (1, 2, None),
+        ])
+        if has_priority_dests:
+            rounds.append((2, 0, None, 'RF過剩轉出'))
+        rounds.extend([
             (2, 1, '重點補0', 'RF過剩轉出'),
             (2, 1, None, 'RF過剩轉出'),
             (2, 2, None, 'RF過剩轉出'),
+        ])
+        if has_priority_dests:
+            rounds.append((2, 0, None, 'RF加強轉出'))
+        rounds.extend([
             (2, 1, '重點補0', 'RF加強轉出'),
             (2, 1, None, 'RF加強轉出'),
             (2, 2, None, 'RF加強轉出'),
-        ]
+        ])
 
         for round_config in rounds:
             if len(round_config) == 3:

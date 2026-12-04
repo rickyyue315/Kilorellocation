@@ -56,6 +56,11 @@ Draw one logic image that lets users compare all current transfer modes and unde
    - Safety body (default): floor = uploaded Safety Stock. Behavior identical to v2.31.
    - Turnday body: floor = ceil(Daily Sold Rate x N days). Every Safety Stock touchpoint switches basis automatically: source floor (Total Available - S -> Total Available - T), source eligibility (Total Available > S -> > T), Emergency/Potential target (S -> T), Priority Zero target (max(S*0.5, 3) -> max(T*0.5, 3)), receive caps (max(S*2, 3) -> max(T*2, 3)), simplified-SKU cap (max(S*2, last-2-month sales*2) -> max(T*2, ...)).
    - Fixed keep-stock floors NOT affected by body: C1 (net stock > 2), F3 (keep 2), NST (keep >= 2 + 75% cap), ND3/ND4 (keep 3).
+9. **Priority Sites / 關注優先店舖 (v2.39.0, optional cross-mode modifier)**: after uploading the file, the user may type or paste a list of Site Codes (newline/comma/semicolon/space delimited; auto-reconciled against `df['Site']`):
+   - **Source protection (all modes)**: priority sites are excluded from `sources` before matching (including E2 Phase 3 C-fallback and Simplified SKU D001 returns).
+   - **Destination boost**: priority sites are matched ahead of all non-priority destinations at every source tier (general/B-special/C2/D2 promote them to priority 0; E1/E1b/E2/ND1-ND4/Simplified SKU place them first in list order; F/F2/F3/NST prioritize them within each tier and gap-fill). Single-piece post-processing will not merge a priority site's 1-piece transfer into a non-priority site.
+   - **OM rules unchanged**: follows the selected mode's existing same-OM or cross-OM (HD/Windy) constraints.
+   - **Zero impact when empty**: leaving the input blank preserves 100% of existing 30-mode behavior.
 
 ## Destination types (labels used in output)
 - Emergency Replenishment: SaSa Net Stock = 0 and Effective Sold Qty > 0

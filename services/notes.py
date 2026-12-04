@@ -183,6 +183,9 @@ def create_recommendation_note(source, dest, current_received_qty, transfer_qty,
             mode_variant = "同OM" if mode == mode_info['mode_simplified_sku_same'] else "跨OM"
             markers.append(f"SKU({mode_variant})")
 
+    if dest.get('is_priority_site'):
+        markers.append("關注店舖優先")
+
     if markers:
         notes_parts.append("【" + "|".join(markers) + "】")
 

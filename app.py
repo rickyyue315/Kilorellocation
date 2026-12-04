@@ -1,5 +1,5 @@
 """
-庫存調貨建議系統 v2.38.6 - Streamlit應用程序
+庫存調貨建議系統 v2.39.0 - Streamlit應用程序
 支持三十模式系統：A(保守轉貨)/A1(保守轉貨-轉出店舖不餘存貨1件)/B(加強轉貨)/B2(附加B特別模式)/B2a(附加B2a特別模式)/B2L(附加B2L特別模式)/B2La(附加B2La特別模式)/B3(附加B跨OM特別模式)/B3a(附加B3a跨OM特別模式)/B3L(附加B3L跨OM特別模式)/B3La(附加B3La跨OM特別模式)/C(重點補0)/C1(重點補0-只補0/1(或自選數量))/C2(附加C跨OM重點補0)/D(清貨轉貨)/D2(清貨轉貨ND限定)/E1(強制轉出)/E1b(強制轉出優先類型接收)/E2(強制轉出跨OM)/F(目標優化)/F2(F指定模式)/F3(目標性補0)/NST(New Shop Target調貨)/ND1(ND同OM轉貨)/ND2(ND混合OM轉貨)/ND3(ND限同OM轉貨補0)/ND4(ND限同OM轉貨補0及有銷售記錄)/精簡SKU(限同OM)/精簡SKU(跨OM)/精簡SKU(退D001)
 含模式教學分頁：30 模式邏輯審查（流程圖、可重跑範例、審查發現）
 """
@@ -30,6 +30,7 @@ from business_logic import TransferLogic
 from excel_generator import ExcelGenerator
 from services.target_utils import find_f_mode_nd_target_conflicts
 from services.turnday import apply_turnday_floor, compute_coverage_days, describe_coverage
+from services.priority_sites import parse_priority_sites, reconcile_priority_sites
 
 
 def _render_workflow_steps(stage: int):
@@ -261,21 +262,51 @@ with tab_system:
             with st.container():
                 st.markdown('<div class="section-title"><span class="section-title__badge">STEP 2</span>🚀 分析與建議</div>', unsafe_allow_html=True)
 
+                priority_sites_raw = st.text_area(
+                    "⭐ 關注優先店舖 Site Code（選填，留空不影響現有模式）",
+                    key="priority_sites_raw",
+                    height=76,
+                    placeholder="輸入或從 Excel 直接貼上 Site Code（支援換行、逗號、分號或空格分隔，例如：HA01, HB05）",
+                    help="列入的店舖在所選模式下將享有「接收排最優先」且「受保護禁止轉出」，OM 配對規則維持跟隨所選模式。",
+                )
+                _parsed_priority_sites = parse_priority_sites(priority_sites_raw)
+                _df_sites = df['Site'].dropna().unique() if 'Site' in df.columns else []
+                matched_priority_sites, unmatched_priority_sites = reconcile_priority_sites(
+                    _parsed_priority_sites, _df_sites
+                )
+                if matched_priority_sites:
+                    _preview = "、".join(matched_priority_sites[:12])
+                    if len(matched_priority_sites) > 12:
+                        _preview += f" 等 {len(matched_priority_sites)} 間"
+                    st.success(
+                        f"⭐ 已啟用關注優先店舖（{len(matched_priority_sites)} 間）：{_preview} — 接收排最優先、禁止轉出（OM 規則跟隨所選模式）。"
+                    )
+                if unmatched_priority_sites:
+                    _miss = "、".join(unmatched_priority_sites[:12])
+                    if len(unmatched_priority_sites) > 12:
+                        _miss += f" 等 {len(unmatched_priority_sites)} 個"
+                    st.warning(f"⚠️ 以下 Site Code 不在目前上載檔案中，將略過：{_miss}")
+
                 floor_body_label = (
                     "Safety Stock（現行版本）" if floor_body == FLOOR_BODY_SAFETY
                     else f"Turnday（日均銷量×{int(turnday_days)}日，數據日期 {mtd_as_of_date.isoformat()}）"
                 )
                 _extra_params = _describe_extra_params(sidebar_result)
                 _extra_html = f"<br>⚙️ 參數 · {_extra_params}" if _extra_params else ""
+                _priority_html = (
+                    f"<br>⭐ 關注優先 · {len(matched_priority_sites)} 間（{'、'.join(matched_priority_sites[:6])}{'…' if len(matched_priority_sites) > 6 else ''}）"
+                    if matched_priority_sites else ""
+                )
                 st.markdown(f"""
                 <div class="current-config-banner">
                     <strong>當前模式</strong> · {transfer_mode}<br>
-                    <strong>保底主體</strong> · {floor_body_label}{_extra_html}
+                    <strong>保底主體</strong> · {floor_body_label}{_extra_html}{_priority_html}
                 </div>
                 """, unsafe_allow_html=True)
 
             nst_max_source_shops = sidebar_result.get('nst_max_source_shops')
-            current_run_key = f"{mode_code}_{b_special_receive_site_limit_option}_{f2_allow_hd_transfer}_{d2_site_limit_mode}_{c1_threshold}_{c1_ceiling}_{f_fulfill_small_first}_{nst_max_source_shops}_{sku_return_d001}_{floor_body}_{turnday_days}_{mtd_as_of_date.isoformat()}_{uploaded_file.name}_{uploaded_file.size}"
+            _priority_key = ",".join(sorted(matched_priority_sites))
+            current_run_key = f"{mode_code}_{b_special_receive_site_limit_option}_{f2_allow_hd_transfer}_{d2_site_limit_mode}_{c1_threshold}_{c1_ceiling}_{f_fulfill_small_first}_{nst_max_source_shops}_{sku_return_d001}_{floor_body}_{turnday_days}_{mtd_as_of_date.isoformat()}_{_priority_key}_{uploaded_file.name}_{uploaded_file.size}"
             if st.session_state.get('_run_key') != current_run_key:
                 for k in ['recommendations', 'statistics', 'gap_report', 'quality_passed', 'quality_errors', 'excel_data', 'excel_filename', 'excel_run_key', 'active_mode_name']:
                     st.session_state.pop(k, None)
@@ -297,6 +328,7 @@ with tab_system:
                         f_fulfill_small_first=f_fulfill_small_first,
                         nst_max_source_shops=nst_max_source_shops,
                         sku_return_d001=sku_return_d001,
+                        priority_sites=matched_priority_sites,
                     )
 
                     recommendations = transfer_logic.generate_transfer_recommendations(df, mode_name)

@@ -239,6 +239,14 @@ def match_d2_mode(logic, sources: List[Dict], destinations: List[Dict],
     received_qty_by_site = {}
     source_to_receive_sites = {}
     max_receive = 2
+    has_priority_dests = any(d.get('priority') == 0 for d in temp_destinations)
+
+    if has_priority_dests:
+        match_by_priority(logic, temp_sources, temp_destinations, recommendations,
+                          article, om, product_desc, 1, 0, transfer_sites, received_qty_by_site, mode,
+                          receive_sites=receive_sites,
+                          source_to_receive_sites=source_to_receive_sites,
+                          max_receive_sites_per_source=max_receive)
 
     match_by_priority(logic, temp_sources, temp_destinations, recommendations,
                       article, om, product_desc, 1, 1, transfer_sites, received_qty_by_site, mode,
@@ -267,6 +275,12 @@ def match_general_mode(logic, sources: List[Dict], destinations: List[Dict],
 
     is_c_mode = (mode == logic.mode_c)
     is_c1_mode = (mode == logic.mode_c1)
+    has_priority_dests = any(d.get('priority') == 0 for d in temp_destinations)
+
+    if has_priority_dests:
+        match_by_priority(logic, temp_sources, temp_destinations, recommendations,
+                          article, om, product_desc, 1, 0, transfer_sites, received_qty_by_site, mode,
+                          receive_sites=receive_sites)
 
     if is_c_mode:
         match_by_priority(logic, temp_sources, temp_destinations, recommendations,
@@ -280,6 +294,11 @@ def match_general_mode(logic, sources: List[Dict], destinations: List[Dict],
     match_by_priority(logic, temp_sources, temp_destinations, recommendations,
                       article, om, product_desc, 1, 2, transfer_sites, received_qty_by_site, mode,
                       receive_sites=receive_sites)
+
+    if has_priority_dests:
+        match_by_priority(logic, temp_sources, temp_destinations, recommendations,
+                          article, om, product_desc, 2, 0, transfer_sites, received_qty_by_site, mode, 'RF過剩轉出',
+                          receive_sites=receive_sites)
 
     if is_c_mode:
         match_by_priority(logic, temp_sources, temp_destinations, recommendations,
@@ -298,6 +317,11 @@ def match_general_mode(logic, sources: List[Dict], destinations: List[Dict],
     match_by_priority(logic, temp_sources, temp_destinations, recommendations,
                       article, om, product_desc, 2, 2, transfer_sites, received_qty_by_site, mode, 'RF過剩轉出',
                       receive_sites=receive_sites)
+
+    if has_priority_dests:
+        match_by_priority(logic, temp_sources, temp_destinations, recommendations,
+                          article, om, product_desc, 2, 0, transfer_sites, received_qty_by_site, mode, 'RF加強轉出',
+                          receive_sites=receive_sites)
 
     if is_c_mode:
         match_by_priority(logic, temp_sources, temp_destinations, recommendations,

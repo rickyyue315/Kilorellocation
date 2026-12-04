@@ -199,9 +199,9 @@ class FModeStrategy(BaseMatchStrategy):
             priority_dests = [d for d in temp_destinations if d['priority'] == priority_level]
             if priority_level == 1:
                 if self._f_fulfill_small_first:
-                    priority_dests.sort(key=lambda x: x['needed_qty'])
+                    priority_dests.sort(key=lambda x: (0 if x.get('is_priority_site') else 1, x['needed_qty']))
                 else:
-                    priority_dests.sort(key=lambda x: x['needed_qty'], reverse=True)
+                    priority_dests.sort(key=lambda x: (0 if x.get('is_priority_site') else 1, -x['needed_qty']))
 
             for dest in priority_dests:
                 if dest['needed_qty'] <= 0 or remaining_demand <= 0:
@@ -269,7 +269,7 @@ class FModeStrategy(BaseMatchStrategy):
         is_f3 = (mode == "目標性補0")
         is_f_mode = (is_f2 or is_f3)
 
-        for dest in sorted(gap_dests, key=lambda x: x['needed_qty']):
+        for dest in sorted(gap_dests, key=lambda x: (0 if x.get('is_priority_site') else 1, x['needed_qty'])):
             if dest['needed_qty'] <= 0:
                 continue
 

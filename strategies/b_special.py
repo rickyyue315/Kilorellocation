@@ -183,12 +183,19 @@ class BSpecialStrategy(BaseMatchStrategy):
         if mp is None:
             return recommendations
 
-        rounds = [
-            (1, 1, None), (1, 2, None),
-            (2, 1, 'RF過剩轉出'), (2, 2, 'RF過剩轉出'),
-            (2, 1, 'Local店舖全轉出'), (2, 2, 'Local店舖全轉出'),
-            (2, 1, 'RF加強轉出'), (2, 2, 'RF加強轉出'),
+        has_priority_dests = any(d.get('priority') == 0 for d in temp_destinations)
+        base_tiers = [
+            (1, None),
+            (2, 'RF過剩轉出'),
+            (2, 'Local店舖全轉出'),
+            (2, 'RF加強轉出'),
         ]
+        rounds = []
+        for src_p, src_filter in base_tiers:
+            if has_priority_dests:
+                rounds.append((src_p, 0, src_filter))
+            rounds.append((src_p, 1, src_filter))
+            rounds.append((src_p, 2, src_filter))
 
         for src_priority, dst_priority, source_type_filter in rounds:
             mp(

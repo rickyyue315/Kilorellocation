@@ -1,12 +1,12 @@
 """
-業務邏輯模組 v2.38.6
+業務邏輯模組 v2.39.0
 實現調貨規則、源/目的地識別和匹配演算法
 支持三十模式系統：A(保守轉貨)/A1(保守轉貨-轉出店舖不餘存貨1件)/B(加強轉貨)/B2(附加B特別模式)/B2a(附加B2a特別模式)/B2L(附加B2L特別模式)/B2La(附加B2La特別模式)/B3(附加B跨OM特別模式)/B3a(附加B3a跨OM特別模式)/B3L(附加B3L跨OM特別模式)/B3La(附加B3La跨OM特別模式)/C(重點補0)/C1(重點補0-只補0/1(或自選數量))/C2(附加C跨OM重點補0)/D(清貨轉貨)/D2(清貨轉貨ND限定)/E1(強制轉出)/E1b(強制轉出優先類型接收)/E2(強制轉出跨OM)/F(目標優化)/F2(F指定模式)/F3(目標性補0)/NST(New Shop Target調貨)/ND1(ND同OM轉貨)/ND2(ND混合OM轉貨)/ND3(ND限同OM轉貨補0)/ND4(ND限同OM轉貨補0及有銷售記錄)/精簡SKU(限同OM)/精簡SKU(跨OM)/精簡SKU(退D001)
 """
 
 import pandas as pd
 import numpy as np
-from typing import Any, Dict, List, Tuple, Optional, Set  # noqa: F401 — Set used in signature defaults
+from typing import Any, Dict, Iterable, List, Tuple, Optional, Set  # noqa: F401 — Set used in signature defaults
 import logging
 
 from config import (
@@ -51,6 +51,7 @@ from models.mode_registry import (
     get_codes_needing_column,
 )
 from services.perf_timer import perf_timer
+from services.priority_sites import normalize_priority_sites
 from services.source_dest_factory import (
     safe_get_last2m,
     make_source as _make_source,
@@ -63,7 +64,7 @@ logger = logging.getLogger(__name__)
 
 
 class TransferLogic:
-    """調貨業務邏輯類 v2.38.6"""
+    """調貨業務邏輯類 v2.39.0"""
     
     def __init__(self, b_special_max_receive_sites_per_source: Optional[int] = None,
                  f2_allow_hd_transfer: bool = False,
@@ -72,7 +73,8 @@ class TransferLogic:
                  c1_ceiling: int = C1_MODE_DEFAULT_CEILING,
                  f_fulfill_small_first: bool = False,
                  nst_max_source_shops: Optional[int] = None,
-                 sku_return_d001: bool = True):
+                 sku_return_d001: bool = True,
+                 priority_sites: Optional[Iterable[str]] = None):
         self.transfer_recommendations = []
         self._pre_match_snapshots = []
         self.quality_check_passed = True
@@ -93,6 +95,7 @@ class TransferLogic:
             else None
         )
         self.sku_return_d001 = bool(sku_return_d001)
+        self.priority_sites: Set[str] = normalize_priority_sites(priority_sites)
         self._mode_by_name = {d.name: d for d in MODE_DEFS}
         self._mode_by_code = {d.code: d for d in MODE_DEFS}
         for d in MODE_DEFS:
@@ -157,6 +160,7 @@ class TransferLogic:
                 create_note=self._create_recommendation_note,
                 max_receive_sites_per_source=self.b_special_max_receive_sites_per_source,
                 c1_ceiling=self.c1_ceiling,
+                priority_sites=self.priority_sites,
             ),
             'nd_mode': NDModeStrategy(
                 create_note=self._create_recommendation_note,
@@ -489,7 +493,10 @@ class TransferLogic:
         _refresh_recommendation_fields_impl(recommendations, mode, self._create_recommendation_note)
 
     def _optimize_single_piece_transfers(self, recommendations: List[Dict], mode: str) -> List[Dict]:
-        return _optimize_single_piece_transfers_impl(recommendations, mode, self._create_recommendation_note)
+        return _optimize_single_piece_transfers_impl(
+            recommendations, mode, self._create_recommendation_note,
+            priority_sites=self.priority_sites,
+        )
     
     @perf_timer("generate_transfer_recommendations")
     def generate_transfer_recommendations(self, df: pd.DataFrame, mode: str) -> List[Dict]:
@@ -563,9 +570,29 @@ class TransferLogic:
                 group_df, mode,
                 protected_sites=target_stores if mode in (self.mode_f_target_only, self.mode_f3, self.mode_nst) else None
             )
+
+            # 關注優先店舖保護：禁止被選為轉出方（全模式適用）
+            if self.priority_sites:
+                sources = [
+                    s for s in sources
+                    if str(s.get('site', '')).strip().upper() not in self.priority_sites
+                ]
             
             # 識別接收候選店鋪
             destinations = self.identify_destinations(group_df, mode)
+
+            # 關注優先店舖提權：接收排最優先（保留原相對順序）
+            if self.priority_sites and destinations:
+                is_target_tier_mode = mode in (
+                    self.mode_f, self.mode_f_target_only, self.mode_f3, self.mode_nst
+                )
+                for d in destinations:
+                    if str(d.get('site', '')).strip().upper() in self.priority_sites:
+                        d['is_priority_site'] = True
+                        d['original_priority'] = d.get('priority', 99)
+                        if not is_target_tier_mode:
+                            d['priority'] = 0
+                destinations.sort(key=lambda d: (0 if d.get('is_priority_site') else 1))
             
             # 特殊模式處理：從destinations中過濾掉同時作為轉出源的店鋪
             if mode in self._SOURCE_FILTER_MODES:
@@ -686,4 +713,8 @@ class TransferLogic:
                 'mode_simplified_sku_return_d001': self.mode_simplified_sku_return_d001,
             }
             self._mode_info_cache[mode] = mode_info
+        if self.priority_sites and dest and not dest.get('is_priority_site'):
+            dest_site_key = str(dest.get('site', '')).strip().upper()
+            if dest_site_key in self.priority_sites:
+                dest = {**dest, 'is_priority_site': True}
         return create_recommendation_note(source, dest, current_received_qty, transfer_qty, mode, mode_info)

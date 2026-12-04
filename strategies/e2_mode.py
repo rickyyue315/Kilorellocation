@@ -21,10 +21,13 @@ def _compute_max_protected_sold(df) -> float:
 
 
 class E2ModeStrategy(BaseMatchStrategy):
-    def __init__(self, create_note=None, max_receive_sites_per_source=None, c1_ceiling: int = C_MODE_ABS_CAP):
+    def __init__(self, create_note=None, max_receive_sites_per_source=None,
+                 c1_ceiling: int = C_MODE_ABS_CAP,
+                 priority_sites: Optional[Set[str]] = None):
         super().__init__(create_note)
         self._max_receive_sites_per_source = max_receive_sites_per_source
         self._c1_ceiling = c1_ceiling
+        self._priority_sites: Set[str] = priority_sites or set()
 
     def identify_sources(self, group_df, mode, protected_sites=None):
         from strategies.e1_mode import identify_sources_e_mode
@@ -163,6 +166,8 @@ class E2ModeStrategy(BaseMatchStrategy):
             # non_e_mode_receiving_sites: 非 E 模式 OM 中仍有需求的站點（待接收）
             # 避免同一站點既做 C 模式轉出源又做接收端
             if row['Site'] in non_e_mode_receiving_sites:
+                continue
+            if self._priority_sites and str(row['Site']).strip().upper() in self._priority_sites:
                 continue
 
             total_available = int(row['SaSa Net Stock']) + int(row['Pending Received'])

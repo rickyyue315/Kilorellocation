@@ -1,5 +1,30 @@
 # 版本更新記錄
 
+## v2.39.0 (2026-12-04)
+
+### 新增「關注優先店舖（Priority Sites）」跨模式選填功能
+
+#### 背景與目標
+營運上常有指定店舖需要重點關注、優先有貨，且不應被調走庫存。以往若想指定店舖只能依賴 `Target` 欄並綁定 F 系列模式，無法與 A/B/B2/B3/C/C1/C2/D/E/ND/精簡SKU 等 30 種現有模式自由搭配。
+
+#### 變更說明
+- **檔案讀取後即可輸入／貼上**：主頁在檔案首次讀取並預處理完成後（STEP 2 上方），新增「⭐ 關注優先店舖 Site Code（選填）」文字輸入框，支援直接由 Excel 貼上一整欄或以換行、逗號、分號、頓號、空格分隔輸入；自動轉大寫、去重，並即時比對檔案內實際存在的店舖，顯示已匹配間數與找不到之 Site Code 提示。
+- **跨模式通用規則（留空 100% 不影響現有 30 模式）**：
+  - **禁止轉出（全模式保護）**：列入的店舖不會被選為轉出方（包含 E2 Phase 3 C 模式回退及精簡SKU 退 D001），並於缺口報表快照前過濾，不計為未轉出可轉量。
+  - **接收排最優先**：在各模式既有需求識別下，關注店舖排在所有非關注店舖之前優先配對（通用模式／B2／B3／C2／D2 提權至各來源層最優先；E1／E1b／E2／ND1–ND4／精簡SKU 列表置頂；F／F2／F3／NST 於同層與缺口填補內優先）；單件後處理亦保護關注店舖不被合併讓出給非關注店舖。
+  - **OM 規則跟隨所選模式**：同 OM 模式維持同 OM，跨 OM 模式維持既有跨 OM 與 HD／Windy 限制。
+  - **備註與快取鍵**：調往關注店舖的建議於 `Notes` 自動標記 `【關注店舖優先】`；已匹配店舖清單納入 `current_run_key`，修改清單即自動重算。
+- 新增 `services/priority_sites.py`（純函式解析、標準化、核對）及 `tests/test_priority_sites.py`（13 項單元測試）。
+
+#### 修改檔案
+- 邏輯：`services/priority_sites.py`、`business_logic.py`、`services/matching_engine.py`、`services/post_processing.py`、`services/notes.py`、`strategies/b_special.py`、`strategies/c2_mode.py`、`strategies/e2_mode.py`、`strategies/f_mode.py`、`strategies/nst_mode.py`
+- 介面：`app.py`、`ui/sidebar.py`、`ui/tutorial.py`
+- 文件：`README.md`、`VERSION.md`、`config.py`、`調貨模式詳解.txt`、`transfer_logic_ai_brief.md`
+- 測試：`tests/test_priority_sites.py`
+
+#### 驗證
+`python -m pytest -s -q tests/test_priority_sites.py ...` → 161 passed。
+
 ## v2.38.6 (2026-11-04)
 
 ### 精簡SKU(限同OM) 新增「剩餘庫存退回 D001／不退 D001」選項

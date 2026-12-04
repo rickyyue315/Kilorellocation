@@ -37,6 +37,12 @@ def _render_audit_page():
     if "</head>" in audit_html:
         audit_html = audit_html.replace("</head>", _AUDIT_EMBED_CSS + "</head>", 1)
 
+    st.info(
+        "⭐ **v2.39.0 新增「關注優先店舖（Priority Sites）」跨模式選填功能**："
+        "檔案首次讀取後，可在「🏠 調貨系統」STEP 2 直接輸入或從 Excel 貼上 Site Code；"
+        "列入的店舖於所選模式下享有 **接收排最優先 ＋ 禁止轉出**（OM 規則跟隨所選模式，留空則完全不影響既有 30 模式）。"
+    )
+
     info_col, dl_col = st.columns([3.4, 1])
     with info_col:
         st.caption("需要目錄跳轉、全螢幕閱讀或列印（A4 橫向）？請下載 HTML。")

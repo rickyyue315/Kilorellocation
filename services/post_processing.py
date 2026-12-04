@@ -2,7 +2,7 @@
 後處理模組 — 單件調貨優化、欄位更新、銷量計算
 """
 
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 
 def get_record_sales_total(rec: Dict[str, Any], prefix: str) -> int:
@@ -54,6 +54,7 @@ def refresh_recommendation_fields(recommendations: List[Dict], mode: str, create
             'om': rec.get('Transfer OM', ''),
         }
         dest_info = {
+            'site': rec.get('Receive Site', ''),
             'dest_type': rec.get('Destination Type', ''),
             'priority': int(rec.get('Destination Priority', 2) or 2),
             'target_qty': int(rec.get('Target Qty', 0) or 0),
@@ -130,13 +131,25 @@ def _cap_group_boosts_remaining(optimized: List[Dict]) -> List[Dict]:
     return optimized
 
 
-def optimize_single_piece_transfers(recommendations: List[Dict], mode: str, create_note_fn) -> List[Dict]:
+def optimize_single_piece_transfers(
+    recommendations: List[Dict],
+    mode: str,
+    create_note_fn,
+    priority_sites: Optional[Set[str]] = None,
+) -> List[Dict]:
     if not recommendations:
         return recommendations
 
     D_FAMILY_MODES = {'清貨轉貨', '清貨轉貨(ND限定)'}
     if mode in D_FAMILY_MODES:
         return recommendations
+
+    _priority_sites = priority_sites or set()
+
+    def _is_priority_rec(rec: Dict[str, Any]) -> bool:
+        if not _priority_sites:
+            return False
+        return str(rec.get('Receive Site', '')).strip().upper() in _priority_sites
 
     receive_totals: Dict[Tuple[str, str], Dict] = {}
     for rec in recommendations:
@@ -225,10 +238,14 @@ def optimize_single_piece_transfers(recommendations: List[Dict], mode: str, crea
                     best_target = max(
                         merge_targets,
                         key=lambda r: (
+                            1 if _is_priority_rec(r) else 0,
                             get_record_sales_total(r, 'Receive Site'),
                             int(r.get('Transfer Qty', 0) or 0),
                         ),
                     )
+                    # 不把關注優先店舖的 1 件調貨合併給非關注店舖
+                    if _is_priority_rec(single_rec) and not _is_priority_rec(best_target):
+                        continue
                     single_sales = get_record_sales_total(single_rec, 'Receive Site')
                     target_sales = get_record_sales_total(best_target, 'Receive Site')
 
