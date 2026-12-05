@@ -2,7 +2,7 @@
 """
 
 from pathlib import Path
-from typing import Dict, Optional
+from typing import Dict, Optional, Sequence
 
 import pandas as pd
 import streamlit as st
@@ -15,6 +15,7 @@ from ui.mode_guide import (
     GOALS,
     QUICK_SCENARIOS,
     ModeRecommendation,
+    analyze_uploaded_data_for_mode,
     recommend_mode,
 )
 
@@ -61,6 +62,75 @@ def _apply_mode_to_sidebar(mode_code: str) -> None:
         st.session_state["_pending_transfer_mode"] = option
         st.session_state["_pending_transfer_mode_notice"] = mode_code
         st.rerun()
+
+
+def render_upload_mode_suggestion(
+    df: pd.DataFrame,
+    current_mode_code: str,
+    original_columns: Optional[Sequence[str]] = None,
+    file_signature: str = "",
+) -> None:
+    """方案 A：檔案上載預處理後自動體檢欄位，若偵測到更合適模式則顯示一鍵切換橫幅。"""
+    dismiss_key = f"{file_signature}::{current_mode_code}"
+    if st.session_state.get("_dismissed_upload_suggestion") == dismiss_key:
+        return
+
+    suggestion = analyze_uploaded_data_for_mode(df, current_mode_code, original_columns)
+    if suggestion is None:
+        return
+
+    is_mismatch = suggestion.severity == "mismatch"
+    border_color = "#D97706" if is_mismatch else "#0F766E"
+    bg_tint = "#FFFBEB" if is_mismatch else "#F0FDFA"
+    badge_bg = "#FEF3C7" if is_mismatch else "#CCFBF1"
+    badge_fg = "#B45309" if is_mismatch else "#0F766E"
+
+    signal_chips = "".join(
+        f'<span style="display:inline-block;font-size:12px;background:#FFFFFF;border:1px solid #E2E8F0;'
+        f'color:#334155;padding:3px 10px;border-radius:6px;margin:2px 6px 2px 0;">{s}</span>'
+        for s in suggestion.signals
+    )
+
+    st.markdown(
+        f"""
+        <div style="background:{bg_tint};border:1.5px solid {border_color};border-left:5px solid {border_color};
+                    border-radius:12px;padding:14px 16px;margin:10px 0 12px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:6px;">
+                <span style="font-size:12px;font-weight:800;color:{badge_fg};letter-spacing:.04em;">
+                    🧭 檔案智能體檢 · 建議切換模式
+                </span>
+                <span style="font-size:12px;font-weight:700;padding:2px 10px;border-radius:999px;
+                             background:{badge_bg};color:{badge_fg};border:1px solid {border_color}40;">
+                    {suggestion.badge}
+                </span>
+            </div>
+            <div style="font-size:15px;font-weight:800;color:#0F172A;margin-bottom:4px;">{suggestion.title}</div>
+            <div style="font-size:13.5px;color:#334155;line-height:1.6;margin-bottom:10px;">{suggestion.description}</div>
+            <div>{signal_chips}</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    n_modes = len(suggestion.suggested_modes)
+    btn_cols = st.columns([1.4] * n_modes + [0.9])
+    for idx, (target_code, btn_label) in enumerate(suggestion.suggested_modes):
+        with btn_cols[idx]:
+            if st.button(
+                btn_label,
+                type="primary" if idx == 0 else "secondary",
+                key=f"upload_suggest_{current_mode_code}_{target_code}_{idx}",
+                width="stretch",
+            ):
+                _apply_mode_to_sidebar(target_code)
+    with btn_cols[-1]:
+        if st.button(
+            "維持目前模式",
+            key=f"upload_suggest_dismiss_{current_mode_code}",
+            width="stretch",
+        ):
+            st.session_state["_dismissed_upload_suggestion"] = dismiss_key
+            st.rerun()
 
 
 def _render_risk_badge_html(risk: str) -> str:

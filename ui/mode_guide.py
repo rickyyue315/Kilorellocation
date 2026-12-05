@@ -8,7 +8,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
+
+import pandas as pd
 
 
 @dataclass(frozen=True)
@@ -23,6 +25,18 @@ class ModeRecommendation:
     watchouts: Tuple[str, ...]
     alternatives: Tuple[Tuple[str, str], ...] = field(default_factory=tuple)  # (mode_code, when_to_switch)
     risk: str = "低"
+
+
+@dataclass(frozen=True)
+class UploadModeSuggestion:
+    """檔案上載後自動體檢產生的模式推薦（方案 A）。"""
+
+    severity: str  # "mismatch" | "tip"
+    badge: str
+    title: str
+    description: str
+    signals: Tuple[str, ...]
+    suggested_modes: Tuple[Tuple[str, str], ...]  # (mode_code, button_label)
 
 
 # ── Step 1：7 大營運目的 ────────────────────────────────────────
@@ -623,3 +637,217 @@ def recommend_mode(goal: str, answers: Dict[str, object]) -> ModeRecommendation:
         ),
         risk="低中",
     )
+
+
+# ── 方案 A：上載 Excel 後自動體檢欄位 → 主動推薦模式 ────────────────────
+def _find_col_ci(df: pd.DataFrame, target_upper: str) -> Optional[str]:
+    """不分大小寫尋找欄位名稱。"""
+    for col in df.columns:
+        if str(col).strip().upper() == target_upper:
+            return str(col)
+    return None
+
+
+def analyze_uploaded_data_for_mode(
+    df: pd.DataFrame,
+    current_mode_code: str,
+    original_columns: Optional[Sequence[str]] = None,
+) -> Optional[UploadModeSuggestion]:
+    """
+    掃描已預處理的 DataFrame，偵測檔案特徵與目前模式的落差，
+    在「明顯不匹配」或「有更合適模式」時回傳主動建議；若已吻合則回傳 None 避免打擾。
+    """
+    if df is None or df.empty:
+        return None
+
+    total_rows = len(df)
+    orig_upper = {str(c).strip().upper() for c in (original_columns or [])}
+
+    # 1. ALL 欄（E 系列強制轉出：任何非空值都會觸發，包括 "0"）
+    all_col = _find_col_ci(df, "ALL")
+    all_count = 0
+    if all_col is not None:
+        all_series = df[all_col]
+        all_non_empty = all_series.notna() & (all_series.astype(str).str.strip() != "")
+        all_count = int(all_non_empty.sum())
+
+    # 2. Target 欄（F 系列目標接收：數值 > 0）
+    target_col = _find_col_ci(df, "TARGET")
+    target_count = 0
+    target_site_count = 0
+    if target_col is not None:
+        target_num = pd.to_numeric(df[target_col], errors="coerce").fillna(0)
+        target_mask = target_num > 0
+        target_count = int(target_mask.sum())
+        if target_count > 0 and "Site" in df.columns:
+            target_site_count = int(df.loc[target_mask, "Site"].astype(str).str.strip().str.upper().nunique())
+
+    # 3. Type 欄（T / M / L）
+    type_col = _find_col_ci(df, "TYPE")
+    t_cnt = m_cnt = l_cnt = 0
+    if type_col is not None:
+        type_vals = df[type_col].fillna("").astype(str).str.strip().str.upper()
+        t_cnt = int((type_vals == "T").sum())
+        m_cnt = int((type_vals == "M").sum())
+        l_cnt = int((type_vals == "L").sum())
+    has_orig_type = ("TYPE" in orig_upper) or ("SHOP NATURE" in orig_upper) or (original_columns is None and (t_cnt + m_cnt + l_cnt) > 0)
+
+    # 4. ND / RF 庫存與銷量結構
+    rp_series = (
+        df["RP Type"].fillna("").astype(str).str.strip().str.upper()
+        if "RP Type" in df.columns
+        else pd.Series("", index=df.index)
+    )
+    net_stock = (
+        pd.to_numeric(df["SaSa Net Stock"], errors="coerce").fillna(0)
+        if "SaSa Net Stock" in df.columns
+        else pd.Series(0, index=df.index)
+    )
+    pending = (
+        pd.to_numeric(df["Pending Received"], errors="coerce").fillna(0)
+        if "Pending Received" in df.columns
+        else pd.Series(0, index=df.index)
+    )
+    lm_sold = (
+        pd.to_numeric(df["Last Month Sold Qty"], errors="coerce").fillna(0)
+        if "Last Month Sold Qty" in df.columns
+        else pd.Series(0, index=df.index)
+    )
+    mtd_sold = (
+        pd.to_numeric(df["MTD Sold Qty"], errors="coerce").fillna(0)
+        if "MTD Sold Qty" in df.columns
+        else pd.Series(0, index=df.index)
+    )
+    total_sales = lm_sold + mtd_sold
+    total_avail = net_stock + pending
+
+    nd_mask = rp_series == "ND"
+    rf_mask = rp_series == "RF"
+    rf_rows = int(rf_mask.sum())
+
+    zero_sales_nd_mask = nd_mask & (net_stock > 0) & (total_sales <= 0)
+    zero_sales_nd_rows = int(zero_sales_nd_mask.sum())
+    zero_sales_nd_stock = int(net_stock[zero_sales_nd_mask].sum())
+
+    zero_stock_rf_mask = rf_mask & (total_avail <= 0)
+    zero_stock_rf_rows = int(zero_stock_rf_mask.sum())
+
+    om_count = int(df["OM"].dropna().astype(str).str.strip().nunique()) if "OM" in df.columns else 0
+
+    # ── Priority 1：ALL 欄不匹配 ──
+    if all_count > 0 and current_mode_code not in ("E1", "E1b", "E2"):
+        btns: List[Tuple[str, str]] = [
+            ("E1", "切換至 E1（同 OM 強制轉出）"),
+            ("E2", "切換至 E2（跨 OM 強制轉出）"),
+        ]
+        if (t_cnt + m_cnt) > 0:
+            btns.insert(1, ("E1b", "切換至 E1b（同 OM · 優先 T/M 收）"))
+        signals = [f"🚨 ALL 非空：{all_count:,} 行", f"📊 總行數：{total_rows:,}"]
+        if om_count > 0:
+            signals.append(f"🏪 涉及 OM：{om_count} 組")
+        return UploadModeSuggestion(
+            severity="mismatch",
+            badge="欄位不匹配提醒",
+            title=f"偵測到 ALL 欄有 {all_count:,} 筆強制標記，但目前為 {current_mode_code} 模式（不會觸發強制轉出）",
+            description="只有 E1 / E1b / E2 會讀取 ALL 欄位將標記商品全數轉出。請按是否需要跨 OM 或優先分給遊客鋪切換模式。",
+            signals=tuple(signals),
+            suggested_modes=tuple(btns),
+        )
+
+    if current_mode_code in ("E1", "E1b", "E2") and all_count == 0:
+        return UploadModeSuggestion(
+            severity="mismatch",
+            badge="欄位缺失提醒",
+            title=f"目前為 {current_mode_code} 強制模式，但檔案沒有任何 ALL 標記（將產生 0 條建議）",
+            description="E 系列只會處理 ALL 欄非空的商品行。如非強制清空作業，請改用常規補貨或重點補 0 模式。",
+            signals=(f"🚨 ALL 非空：0 行", f"📊 總行數：{total_rows:,}"),
+            suggested_modes=(
+                ("A", "改用 A（保守補貨）"),
+                ("C1", "改用 C1（專救零庫存）"),
+            ),
+        )
+
+    # ── Priority 2：Target 欄不匹配 ──
+    if target_count > 0 and current_mode_code not in ("F", "F2", "F3", "NST"):
+        signals = [
+            f"🎯 Target > 0：{target_count:,} 行（{target_site_count} 間店）",
+            f"📊 總行數：{total_rows:,}",
+        ]
+        if om_count > 0:
+            signals.append(f"🏪 涉及 OM：{om_count} 組")
+        return UploadModeSuggestion(
+            severity="mismatch",
+            badge="欄位不匹配提醒",
+            title=f"偵測到 Target 欄有 {target_count:,} 筆目標（{target_site_count} 間店），但目前為 {current_mode_code} 模式（會忽略 Target）",
+            description="目前模式不會讀取 Target 欄位。若今次是新店開業或指定店舖補貨，建議改用 NST（最保護舊店）、F3（RF 留 2 件）或 F2（全力追達標）。",
+            signals=tuple(signals),
+            suggested_modes=(
+                ("NST", "切換至 NST（新店最穩陣）"),
+                ("F3", "切換至 F3（RF 留 2 件）"),
+                ("F2", "切換至 F2（全力補 Target）"),
+            ),
+        )
+
+    if current_mode_code in ("F", "F2", "F3", "NST") and target_count == 0:
+        return UploadModeSuggestion(
+            severity="mismatch",
+            badge="欄位缺失提醒",
+            title=f"目前為 {current_mode_code} 目標模式，但檔案沒有任何 Target > 0 的資料",
+            description="F2 / F3 / NST 在沒有 Target 時會產生 0 條建議（F 只會退回補 0）。如毋須指定目標店，建議改用常規或補 0 模式。",
+            signals=(f"🎯 Target > 0：0 行", f"📊 總行數：{total_rows:,}"),
+            suggested_modes=(
+                ("A", "改用 A（保守補貨）"),
+                ("C1", "改用 C1（重點補 0）"),
+            ),
+        )
+
+    # ── Priority 3：原檔已帶 Type 欄但目前為 B 模式 ──
+    if current_mode_code == "B" and has_orig_type and (t_cnt + m_cnt) > 0:
+        return UploadModeSuggestion(
+            severity="tip",
+            badge="進階優化建議",
+            title=f"檔案已備齊 Type 欄（T：{t_cnt}／M：{m_cnt}／L：{l_cnt}），可改用 B2 系列優先補遊客鋪",
+            description="目前 B 模式不會按店型優先補遊客鋪（T）及混合店（M）。如想優先補高銷量 T/M 店並保護遊客鋪不出貨，可轉用 B2a 或 B2La。",
+            signals=(f"🏷️ Type=T：{t_cnt} 行", f"🏷️ Type=M：{m_cnt} 行", f"🏷️ Type=L：{l_cnt} 行"),
+            suggested_modes=(
+                ("B2a", "切換至 B2a（優先 T/M · T 不出貨）"),
+                ("B2La", "切換至 B2La（＋ L 留 2 件）"),
+            ),
+        )
+
+    # ── Priority 4：預設 A 模式下，偵測明顯清死貨或大面積斷貨特徵 ──
+    if current_mode_code == "A":
+        if zero_sales_nd_rows >= 10 and zero_sales_nd_stock >= 20 and (zero_sales_nd_rows / total_rows) >= 0.25:
+            return UploadModeSuggestion(
+                severity="tip",
+                badge="情境推薦",
+                title=f"偵測到 {zero_sales_nd_rows:,} 筆「無銷量 ND」存貨（共 {zero_sales_nd_stock:,} 件），可考慮用 D2 精準清死貨",
+                description="若今次只想清走無銷量 ND 死貨、不想郁 RF 店舖存貨，D2 比 A 更集中；如維持日常平衡補貨則可留用 A。",
+                signals=(
+                    f"🧹 無銷量 ND：{zero_sales_nd_rows:,} 行（{zero_sales_nd_stock:,} 件）",
+                    f"🏪 零庫存 RF：{zero_stock_rf_rows:,} 行",
+                ),
+                suggested_modes=(
+                    ("D2", "切換至 D2（只清無銷量 ND）"),
+                    ("ND4", "切換至 ND4（救零庫存有銷量 ND）"),
+                ),
+            )
+
+        if rf_rows > 0 and zero_stock_rf_rows >= 10 and (zero_stock_rf_rows / rf_rows) >= 0.35:
+            pct = round(zero_stock_rf_rows * 100 / rf_rows)
+            return UploadModeSuggestion(
+                severity="tip",
+                badge="情境推薦",
+                title=f"偵測到 {zero_stock_rf_rows:,} 筆零庫存 RF 店舖（佔 RF {pct}%），可考慮先用 C1 專救斷貨",
+                description="斷貨比例偏高時，先用 C1 集中把少量貨優先補到 0/1 件店舖通常更有效；如維持日常補貨可留用 A。",
+                signals=(
+                    f"🆘 零庫存 RF：{zero_stock_rf_rows:,} / {rf_rows:,} 行（{pct}%）",
+                    f"📊 總行數：{total_rows:,}",
+                ),
+                suggested_modes=(
+                    ("C1", "切換至 C1（專救零庫存）"),
+                    ("C", "切換至 C（補 0 ＋回落缺貨）"),
+                ),
+            )
+
+    return None

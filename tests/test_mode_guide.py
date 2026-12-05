@@ -5,11 +5,14 @@
 import itertools
 import unittest
 
+import pandas as pd
+
 from models.mode_registry import MODE_DEFS
 from ui.mode_guide import (
     FAMILY_DECISION_GUIDES,
     GOALS,
     QUICK_SCENARIOS,
+    analyze_uploaded_data_for_mode,
     recommend_mode,
 )
 
@@ -115,6 +118,97 @@ class TestModeGuide(unittest.TestCase):
         for row in QUICK_SCENARIOS:
             self.assertIn(row["首選"], self.valid_codes)
         self.assertGreaterEqual(len(FAMILY_DECISION_GUIDES), 8)
+
+
+class TestUploadModeSuggestion(unittest.TestCase):
+    def _base_df(self, n: int = 12) -> pd.DataFrame:
+        return pd.DataFrame(
+            {
+                "Article": [f"{i:012d}" for i in range(1, n + 1)],
+                "OM": ["HA"] * n,
+                "Site": [f"HA{i:02d}" for i in range(1, n + 1)],
+                "RP Type": ["RF"] * n,
+                "SaSa Net Stock": [10] * n,
+                "Pending Received": [0] * n,
+                "Safety Stock": [4] * n,
+                "Last Month Sold Qty": [3] * n,
+                "MTD Sold Qty": [2] * n,
+            }
+        )
+
+    def test_all_flag_suggests_e_series_when_not_in_e(self):
+        df = self._base_df(6)
+        df["ALL"] = ["", "Y", "0", "", "", ""]  # 含 "0" 亦會觸發
+        s = analyze_uploaded_data_for_mode(df, "A", original_columns=list(df.columns))
+        self.assertIsNotNone(s)
+        self.assertEqual(s.severity, "mismatch")
+        codes = [c for c, _ in s.suggested_modes]
+        self.assertIn("E1", codes)
+        self.assertIn("E2", codes)
+
+    def test_all_flag_silent_when_already_in_e(self):
+        df = self._base_df(6)
+        df["ALL"] = ["Y", "", "", "", "", ""]
+        self.assertIsNone(analyze_uploaded_data_for_mode(df, "E1", original_columns=list(df.columns)))
+
+    def test_missing_all_warns_when_in_e(self):
+        df = self._base_df(6)
+        s = analyze_uploaded_data_for_mode(df, "E2", original_columns=list(df.columns))
+        self.assertIsNotNone(s)
+        self.assertEqual(s.severity, "mismatch")
+        self.assertIn("A", [c for c, _ in s.suggested_modes])
+
+    def test_target_column_suggests_f_series_when_not_in_f(self):
+        df = self._base_df(6)
+        df["Target"] = [0, 5, 10, 0, 0, 0]
+        s = analyze_uploaded_data_for_mode(df, "A", original_columns=list(df.columns))
+        self.assertIsNotNone(s)
+        self.assertEqual(s.severity, "mismatch")
+        codes = [c for c, _ in s.suggested_modes]
+        self.assertEqual(codes[0], "NST")
+        self.assertIn("F2", codes)
+
+    def test_target_column_silent_when_already_in_nst(self):
+        df = self._base_df(6)
+        df["Target"] = [0, 5, 0, 0, 0, 0]
+        self.assertIsNone(analyze_uploaded_data_for_mode(df, "NST", original_columns=list(df.columns)))
+
+    def test_missing_target_warns_when_in_f2(self):
+        df = self._base_df(6)
+        s = analyze_uploaded_data_for_mode(df, "F2", original_columns=list(df.columns))
+        self.assertIsNotNone(s)
+        self.assertEqual(s.severity, "mismatch")
+
+    def test_type_column_with_b_suggests_b2_series(self):
+        df = self._base_df(6)
+        df["Type"] = ["T", "T", "M", "L", "L", "M"]
+        s = analyze_uploaded_data_for_mode(df, "B", original_columns=list(df.columns))
+        self.assertIsNotNone(s)
+        self.assertEqual(s.severity, "tip")
+        self.assertIn("B2a", [c for c, _ in s.suggested_modes])
+
+    def test_high_zero_sales_nd_suggests_d2_on_default_a(self):
+        df = self._base_df(20)
+        df["RP Type"] = ["ND"] * 12 + ["RF"] * 8
+        df["Last Month Sold Qty"] = [0] * 12 + [3] * 8
+        df["MTD Sold Qty"] = [0] * 12 + [2] * 8
+        df["SaSa Net Stock"] = [5] * 12 + [4] * 8
+        s = analyze_uploaded_data_for_mode(df, "A", original_columns=list(df.columns))
+        self.assertIsNotNone(s)
+        self.assertEqual(s.severity, "tip")
+        self.assertEqual(s.suggested_modes[0][0], "D2")
+
+    def test_high_zero_stock_rf_suggests_c1_on_default_a(self):
+        df = self._base_df(20)
+        df["SaSa Net Stock"] = [0] * 12 + [10] * 8
+        s = analyze_uploaded_data_for_mode(df, "A", original_columns=list(df.columns))
+        self.assertIsNotNone(s)
+        self.assertEqual(s.severity, "tip")
+        self.assertEqual(s.suggested_modes[0][0], "C1")
+
+    def test_normal_balanced_file_on_a_is_silent(self):
+        df = self._base_df(20)
+        self.assertIsNone(analyze_uploaded_data_for_mode(df, "A", original_columns=list(df.columns)))
 
 
 if __name__ == "__main__":

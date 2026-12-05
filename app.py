@@ -24,7 +24,7 @@ from ui.display import (
     render_download_button,
     render_gap_report,
 )
-from ui.tutorial import render_tutorial_page
+from ui.tutorial import render_tutorial_page, render_upload_mode_suggestion
 from data_processor import DataProcessor
 from business_logic import TransferLogic
 from excel_generator import ExcelGenerator
@@ -210,6 +210,13 @@ with tab_system:
                 )
 
             st.success("檔案上載與數據預處理成功!")
+
+            render_upload_mode_suggestion(
+                df,
+                current_mode_code=mode_code,
+                original_columns=processing_stats.get('original_stats', {}).get('columns', []),
+                file_signature=f"{uploaded_file.name}:{uploaded_file.size}",
+            )
 
             source_format = processing_stats['processed_stats'].get('source_format', 'standard')
             footer_rows_removed = processing_stats['processed_stats'].get('footer_rows_removed', 0)
