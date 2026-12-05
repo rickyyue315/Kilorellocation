@@ -1,0 +1,625 @@
+"""
+選模式導覽邏輯與資料（純 Python，與 Streamlit 解耦，便於單元測試）。
+
+設計目標：以「幫用家選對模式」為中心，讓營運同事透過 2–3 個日常問題，
+在 30 個模式中快速定位首選模式、確認必填欄位與建議參數，並避開常見誤區。
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Dict, List, Optional, Tuple
+
+
+@dataclass(frozen=True)
+class ModeRecommendation:
+    """選模式助手輸出的推薦結果。"""
+
+    primary_code: str
+    headline: str
+    why_fit: str
+    required_columns: str
+    suggested_params: str
+    watchouts: Tuple[str, ...]
+    alternatives: Tuple[Tuple[str, str], ...] = field(default_factory=tuple)  # (mode_code, when_to_switch)
+    risk: str = "低"
+
+
+# ── Step 1：7 大營運目的 ────────────────────────────────────────
+GOALS: List[Tuple[str, str, str]] = [
+    ("routine", "⚖️ 日常補貨 / 平衡庫存", "按 Safety / Turnday 把過剩存貨調往缺貨店（涵蓋 A / A1 / B / B2 / B3 家族）"),
+    ("zero", "🆘 救零庫存 / 極低庫存店", "優先補救幾乎斷貨的店舖，少量分散補貨（涵蓋 C / C1 / C2）"),
+    ("clearance", "🧹 清走 ND 滯銷貨", "將 ND 店舖存貨清往同 OM 缺貨 RF 店，避免剩 1 件（涵蓋 D / D2）"),
+    ("target", "🎯 指定店舖補貨（Excel 有 Target 欄）", "按 Target 欄位集中補貨給重點店或新店（涵蓋 F / F2 / F3 / NST）"),
+    ("forced", "🚨 指定貨品強制調離（Excel 有 ALL 欄）", "標記 ALL 的商品行全數轉出，不理 Safety 與銷量（涵蓋 E1 / E1b / E2）"),
+    ("nd_mutual", "🔄 ND 店之間互相補貨", "打破「ND 只出不入」，讓 ND 店舖互相調貨（涵蓋 ND1 / ND2 / ND3 / ND4）"),
+    ("sku_cap", "📦 整體壓存貨 / 設上限（精簡 SKU）", "超出 Cap 的存貨轉往不足店舖或退回中央倉 D001（涵蓋精簡 SKU 三模式）"),
+]
+
+
+# ── 10 大常見情境速查表 ─────────────────────────────────────────
+QUICK_SCENARIOS: List[Dict[str, str]] = [
+    {
+        "情境": "日常穩陣補貨，不想來源店跌破保底",
+        "首選": "A",
+        "次選 / 幾時轉用": "A1（不想來源轉出後剛好剩 1 件）",
+        "關鍵欄位": "基本欄位",
+    },
+    {
+        "情境": "滯銷嚴重、想更積極騰出空間（無 Type 欄）",
+        "首選": "B",
+        "次選 / 幾時轉用": "B2（有 Type 欄、想優先補遊客鋪）",
+        "關鍵欄位": "基本欄位",
+    },
+    {
+        "情境": "按店型優先補遊客鋪（T）及混合店（M）",
+        "首選": "B2",
+        "次選 / 幾時轉用": "加 a＝T 店不出貨；加 L＝L 店留 2 件；B3＝跨 OM",
+        "關鍵欄位": "基本 + Type",
+    },
+    {
+        "情境": "只救零庫存／極低庫存店，不要碰一般缺貨",
+        "首選": "C1",
+        "次選 / 幾時轉用": "C（補完 0 後順便補一般缺貨）；C2（跨 OM）",
+        "關鍵欄位": "基本欄位",
+    },
+    {
+        "情境": "只清無銷量 ND 死貨，RF 店只收不出",
+        "首選": "D2",
+        "次選 / 幾時轉用": "D（連有銷量 ND 及過剩 RF 一齊出）",
+        "關鍵欄位": "基本欄位",
+    },
+    {
+        "情境": "指定商品必須清空離開來源店",
+        "首選": "E1",
+        "次選 / 幾時轉用": "E1b（優先 T/M 收）；E2（可跨 OM）",
+        "關鍵欄位": "基本 + ALL",
+    },
+    {
+        "情境": "新店開業 / 有 Target，同時怕抽乾舊店",
+        "首選": "NST",
+        "次選 / 幾時轉用": "F3（不設 75% 上限）；F2（最進取、不留底）",
+        "關鍵欄位": "基本 + Target",
+    },
+    {
+        "情境": "補指定 Target 店之餘，順便幫其他店補 0",
+        "首選": "F",
+        "次選 / 幾時轉用": "F2（只想集中補 Target，不理其他店）",
+        "關鍵欄位": "基本 + Target",
+    },
+    {
+        "情境": "ND 店之間互相救零庫存（只救有銷量店）",
+        "首選": "ND4",
+        "次選 / 幾時轉用": "ND3（無銷量也救）；ND1/ND2（按 2 倍銷量互補）",
+        "關鍵欄位": "基本欄位",
+    },
+    {
+        "情境": "整體壓存貨、超出上限即調走或退 D001",
+        "首選": "精簡SKU(限同OM)",
+        "次選 / 幾時轉用": "跨OM（跨區配對）；退D001（不做店配對全退倉）",
+        "關鍵欄位": "基本欄位",
+    },
+]
+
+
+# ── 相近模式點樣揀（家族對照） ──────────────────────────────────
+FAMILY_DECISION_GUIDES: List[Dict[str, object]] = [
+    {
+        "title": "A / A1 / B — 日常加減點樣揀？",
+        "rule_of_thumb": "先決定「保守（A 系列，上限 20%）」定「積極（B，上限 50%）」，再看介不介意來源剩 1 件（A1）。",
+        "rows": [
+            {"模式": "A", "RF 轉出上限": "max(總庫存×20%, 2)", "特殊保護": "轉後不低於保底（單件上調例外）", "最適合": "日常最穩陣補貨"},
+            {"模式": "A1", "RF 轉出上限": "同 A", "特殊保護": "自動避免來源轉後剛好剩 1 件", "最適合": "不想留「1 件散貨」在來源店"},
+            {"模式": "B", "RF 轉出上限": "max(總庫存×50%, 2)", "特殊保護": "有在途時淨存可低於保底", "最適合": "滯銷嚴重、想大幅騰空庫存"},
+        ],
+    },
+    {
+        "title": "B2 / B3 家族（8 個模式）— 3 個開關即刻定案",
+        "rule_of_thumb": "記住三個字尾即可：2＝同 OM / 3＝跨 OM；有 L＝Type=L 低銷量留 2 件（無 L＝全轉）；有 a＝遊客鋪 T 不可出貨。",
+        "rows": [
+            {"模式": "B2 / B3", "Type=L (銷量≤2)": "全數轉出", "Type=T 遊客鋪": "可出貨", "OM 範圍": "B2 同 OM / B3 跨 OM"},
+            {"模式": "B2a / B3a", "Type=L (銷量≤2)": "全數轉出", "Type=T 遊客鋪": "禁止出貨", "OM 範圍": "B2a 同 OM / B3a 跨 OM"},
+            {"模式": "B2L / B3L", "Type=L (銷量≤2)": "保留 2 件", "Type=T 遊客鋪": "可出貨", "OM 範圍": "B2L 同 OM / B3L 跨 OM"},
+            {"模式": "B2La / B3La", "Type=L (銷量≤2)": "保留 2 件", "Type=T 遊客鋪": "禁止出貨", "OM 範圍": "B2La 同 OM / B3La 跨 OM"},
+        ],
+        "note": "⚠️ 注意：B2 / B3 家族必須有 Type 欄，且目前只會配對有銷量的 Type=T／M 店；零銷量店及 Type=L 店不會被補貨。",
+    },
+    {
+        "title": "C / C1 / C2 — 補 0 三兄弟點樣揀？",
+        "rule_of_thumb": "問自己兩個問題：補完 0 後想不想順便補一般缺貨？（不想 → C1）；想的話可否跨 OM？（否 → C，是 → C2）。",
+        "rows": [
+            {"模式": "C", "只補門檻內？": "否（會回落一般缺貨）", "OM 範圍": "同 OM", "可調參數": "每店轉出上限 3–10 件"},
+            {"模式": "C1", "只補門檻內？": "是（只補 total ≤ N）", "OM 範圍": "同 OM", "可調參數": "補 0 門檻 N ＋ 每店轉出上限 3–10 件"},
+            {"模式": "C2", "只補門檻內？": "否（會回落一般缺貨）", "OM 範圍": "跨 OM", "可調參數": "每店轉出上限 3–10 件"},
+        ],
+    },
+    {
+        "title": "D / D2 — 清 ND 貨點樣揀？",
+        "rule_of_thumb": "想「只清死貨 ND、不郁 RF 存貨」一定選 D2；連有銷量 ND 及過剩 RF 都要出才選 D。",
+        "rows": [
+            {"模式": "D", "ND 來源": "全部 ND（含銷售記錄）", "RF 來源": "可（按 B 規則 50%）", "接收店數": "不限"},
+            {"模式": "D2", "ND 來源": "只限無銷量 ND", "RF 來源": "不可（RF 只收不出）", "接收店數": "不限 / 限 2 間 / 限 2 間優化(200%)"},
+        ],
+    },
+    {
+        "title": "E1 / E1b / E2 — 強制轉出（ALL 欄）點樣揀？",
+        "rule_of_thumb": "跨 OM 選 E2；同 OM 而想優先分給遊客鋪／混合店（有 Type 欄）選 E1b，否則選 E1。",
+        "rows": [
+            {"模式": "E1", "OM 範圍": "同 OM", "接收優先序": "不按店型", "額外欄位": "ALL"},
+            {"模式": "E1b", "OM 範圍": "同 OM", "接收優先序": "Type=T → M → 其他", "額外欄位": "ALL + Type"},
+            {"模式": "E2", "OM 範圍": "同 OM 優先，可跨 OM", "接收優先序": "不按店型", "額外欄位": "ALL"},
+        ],
+    },
+    {
+        "title": "F / F2 / F3 / NST — Target 目標四模式點樣揀？",
+        "rule_of_thumb": "由左到右「對來源店的保護越來越強」：F（兼補 0）→ F2（集中 Target）→ F3（RF 留 2 件）→ NST（RF 留 2 件＋75% 上限＋限店數）。",
+        "rows": [
+            {"模式": "F", "非 Target 店": "順便補 0", "RF 來源保護": "無保留", "最適合": "補 Target 同時救其他斷貨店"},
+            {"模式": "F2", "非 Target 店": "不接收", "RF 來源保護": "無保留（Target 店全 SKU 禁出）", "最適合": "不計代價集中滿足 Target"},
+            {"模式": "F3", "非 Target 店": "不接收", "RF 來源保護": "RF 保留 2 件、高庫存優先", "最適合": "集中補 Target 但要留陳列底"},
+            {"模式": "NST", "非 Target 店": "不接收", "RF 來源保護": "留 ≥2 件＋最多抽 75%＋庫存<3不出", "最適合": "新店開業大批鋪貨，防止抽乾舊店"},
+        ],
+        "note": "💡 記得：Target 欄位是「追加接收量」，不是「補至目標量」（例如現有 2 件、Target 填 6 → 系統會嘗試再補 6 件）。",
+    },
+    {
+        "title": "ND1 / ND2 / ND3 / ND4 — ND 互轉四模式點樣揀？",
+        "rule_of_thumb": "按 2 倍銷量互補選 ND1（同 OM）/ ND2（跨 OM）；只救零庫存 ND 選 ND3（全救）/ ND4（只救有銷量）。",
+        "rows": [
+            {"模式": "ND1", "接收對象": "RF 緊急缺貨 ＋ 有銷量 ND（上限 2×銷量）", "來源保留": "不保留", "OM 範圍": "同 OM"},
+            {"模式": "ND2", "接收對象": "同 ND1", "來源保留": "不保留", "OM 範圍": "跨 OM"},
+            {"模式": "ND3", "接收對象": "所有零庫存 ND（含無銷量）", "來源保留": "一律留 3 件", "OM 範圍": "同 OM"},
+            {"模式": "ND4", "接收對象": "只限有銷量的零庫存 ND", "來源保留": "無銷量全轉 / 有銷量留 3 件", "OM 範圍": "同 OM"},
+        ],
+    },
+    {
+        "title": "精簡 SKU 三模式 — 壓存貨與退 D001 點樣揀？",
+        "rule_of_thumb": "上限 Cap = max(保底×2, 近 2 月銷量×2)。想全部直接退倉選「退D001」；想先店轉店再決定退不退倉，選「限同OM」或「跨OM」。",
+        "rows": [
+            {"模式": "精簡SKU(限同OM)", "店舖配對": "同 OM 內 RF 補至 Cap", "剩餘去向": "可選「退 D001」或「不退 D001（留店）」"},
+            {"模式": "精簡SKU(跨OM)", "店舖配對": "跨 OM 內 RF 補至 Cap", "剩餘去向": "一律退 D001"},
+            {"模式": "精簡SKU(退D001)", "店舖配對": "不做任何店舖配對", "剩餘去向": "全部超出部分直接退 D001"},
+        ],
+    },
+]
+
+
+# ── 核心推薦函數 ────────────────────────────────────────────────
+def recommend_mode(goal: str, answers: Dict[str, object]) -> ModeRecommendation:
+    """根據用戶選擇的營運目的與跟進答案，回傳精準的模式推薦。"""
+
+    if goal == "routine":
+        intensity = answers.get("intensity", "conservative")
+        if intensity == "conservative":
+            avoid_one = bool(answers.get("avoid_one", False))
+            if avoid_one:
+                return ModeRecommendation(
+                    primary_code="A1",
+                    headline="保守補貨，同時避免來源店轉後剛好剩 1 件",
+                    why_fit="沿用 A 模式的 20% 上限與保底保護，並在來源店快剩 1 件時自動調整（接收店 +1 或來源留 2 件），減少散貨。",
+                    required_columns="基本欄位即可（無需 Type / Target / ALL）",
+                    suggested_params="無額外模式參數；保底主體可按需選 Safety 或 Turnday。",
+                    watchouts=(
+                        "ND 店若 +1 件會超額，會保留 2 件於來源店，不會強制清零。",
+                        "單件自動上調機制可能令個別來源店剩餘 = 保底 − 1 件。",
+                    ),
+                    alternatives=(
+                        ("A", "不介意來源偶爾剩 1 件，想規則最單純"),
+                        ("B", "滯銷較重，想把 RF 轉出上限由 20% 放寬到 50%"),
+                    ),
+                    risk="低",
+                )
+            return ModeRecommendation(
+                primary_code="A",
+                headline="最穩陣的日常補貨模式",
+                why_fit="ND 全轉、RF 最多只抽 20% 且守住保底（Safety / Turnday），最高銷量店受保護，適合日常恆常補貨。",
+                required_columns="基本欄位即可（無需 Type / Target / ALL）",
+                suggested_params="無額外模式參數；若想按銷量動態保底，可把步驟 1 轉成 Turnday（建議 7–14 日）。",
+                watchouts=(
+                    "若 RF 可轉量剛好等於 1 且轉後仍餘 ≥3 件，會自動上調至 2 件（放寬保底 1 件）。",
+                    "只限同 OM 配對，不會跨區調貨。",
+                ),
+                alternatives=(
+                    ("A1", "想避免來源店轉出後剛好剩 1 件"),
+                    ("B", "想把 RF 轉出上限由 20% 提高到 50%"),
+                    ("C1", "只想先救零庫存／極低庫存店"),
+                ),
+                risk="低",
+            )
+
+        if intensity == "aggressive_basic":
+            return ModeRecommendation(
+                primary_code="B",
+                headline="積極騰空滯銷庫存（無需 Type 欄）",
+                why_fit="將 RF 轉出上限放寬至 50%（最低 2 件），並於有在途貨時容許淨庫存低於保底，更積極平衡店舖存貨。",
+                required_columns="基本欄位即可（無需 Type / Target / ALL）",
+                suggested_params="無額外模式參數；同 OM 配對。",
+                watchouts=(
+                    "「RF 加強轉出」（淨存低於保底）只在該店有 Pending Received 在途貨時才會出現。",
+                    "只限同 OM 配對；如要優先補遊客鋪並控制 T/L 店，改用 B2 / B3 家族。",
+                ),
+                alternatives=(
+                    ("A", "想收緊轉出幅度至 20%"),
+                    ("B2", "Excel 有 Type 欄，想優先補遊客鋪（T）及混合店（M）"),
+                ),
+                risk="低中",
+            )
+
+        # aggressive_type -> B2 / B3 family (8 modes)
+        cross_om = bool(answers.get("cross_om", False))
+        keep_l_two = bool(answers.get("keep_l_two", False))
+        protect_t = bool(answers.get("protect_t", False))
+
+        prefix = "B3" if cross_om else "B2"
+        suffix_l = "L" if keep_l_two else ""
+        suffix_a = "a" if protect_t else ""
+        code = f"{prefix}{suffix_l}{suffix_a}"
+
+        om_desc = "跨 OM 配對（Windy 只轉 Windy、HD 不轉 HA/HB/HC）" if cross_om else "僅同 OM 配對"
+        l_desc = "Type=L 低銷量店保留 2 件" if keep_l_two else "Type=L 低銷量店（銷量≤2）全數轉出"
+        t_desc = "Type=T 遊客鋪禁止出貨" if protect_t else "Type=T 遊客鋪可按規則出貨"
+
+        alts: List[Tuple[str, str]] = []
+        flip_om = ("B2" if cross_om else "B3") + suffix_l + suffix_a
+        alts.append((flip_om, "想切換為" + ("僅同 OM 配對" if cross_om else "允許跨 OM 配對")))
+        flip_t = prefix + suffix_l + ("" if protect_t else "a")
+        alts.append((flip_t, "改為" + ("容許遊客鋪 T 出貨" if protect_t else "禁止遊客鋪 T 出貨")))
+        flip_l = prefix + ("" if keep_l_two else "L") + suffix_a
+        alts.append((flip_l, "改為" + ("Type=L 低銷量全數轉出" if keep_l_two else "Type=L 低銷量保留 2 件")))
+
+        return ModeRecommendation(
+            primary_code=code,
+            headline=f"按店型優先補遊客鋪／混合店（{om_desc.split('（')[0]}）",
+            why_fit=f"完全對應你的三個條件：{om_desc}；{l_desc}；{t_desc}。接收端優先補高銷量遊客鋪（T）與混合店（M），上限為保底 × 2。",
+            required_columns="基本欄位 ＋ Type 欄（必須填 T / M / L，留空會導致 0 建議）",
+            suggested_params="側邊欄可設「出貨店舖配對接收店數限制」：優先 1 間 / 最多 2 間（預設）/ 不限制。",
+            watchouts=(
+                "重要：B2 / B3 家族只會配對有銷量的 Type=T／M 店；零銷量店及 Type=L 店不會在此模式收貨。",
+                "Mix 店舖若總銷量高於目標店，系統會自動禁止其出貨（避免高銷店養低銷店）。",
+            ),
+            alternatives=tuple(alts),
+            risk="中" if not cross_om else "中高",
+        )
+
+    if goal == "zero":
+        fallback_general = bool(answers.get("fallback_general", False))
+        if not fallback_general:
+            return ModeRecommendation(
+                primary_code="C1",
+                headline="純救零庫存／極低庫存，不碰一般缺貨",
+                why_fit="只針對總庫存 ≤ N（預設 ≤1，可改為 0 只救零庫存）的店舖補貨，不會回落一般缺貨，集中火力救最急的店。",
+                required_columns="基本欄位即可",
+                suggested_params="側邊欄可調「C1 補 0 門檻 N」（例：填 0＝只補零庫存；填 1＝補 0 及 1 件）及「每店轉出件數上限」（3–10 件）。",
+                watchouts=(
+                    "RF 來源需淨庫存 > 2 且可轉量 ≥ 2 才會出貨；接收端不足 2 件時會強制補 2 件。",
+                    "補 0 目標為 max(保底 × 0.5, 3)，不是補滿整個 Safety Stock。",
+                ),
+                alternatives=(
+                    ("C", "救完極低庫存後，想順便補同 OM 的一般缺貨"),
+                    ("C2", "想跨 OM 救零庫存並回落一般缺貨"),
+                ),
+                risk="低",
+            )
+        cross_om = bool(answers.get("cross_om", False))
+        if cross_om:
+            return ModeRecommendation(
+                primary_code="C2",
+                headline="跨 OM 重點補 0，並兼顧一般缺貨",
+                why_fit="先優先救總庫存 ≤ 1 的店舖（目標 max(保底×0.5, 3)），剩餘可轉貨源再回落補一般缺貨，並允許跨 OM 支援。",
+                required_columns="基本欄位即可",
+                suggested_params="側邊欄可調「每店轉出件數上限」（3–10 件，調高可減少出貨店總數）。",
+                watchouts=(
+                    "跨 OM 仍遵守 Windy 只轉 Windy、HD 不轉 HA/HB/HC 的硬性規則。",
+                    "若只想純救 0/1 件店、不想觸發一般缺貨，請改用 C1。",
+                ),
+                alternatives=(
+                    ("C", "想限制在同 OM 內調貨"),
+                    ("C1", "只想純補門檻內的極低庫存店，不回落一般缺貨"),
+                ),
+                risk="中",
+            )
+        return ModeRecommendation(
+            primary_code="C",
+            headline="同 OM 重點補 0，兼顧一般缺貨",
+            why_fit="優先救同 OM 內總庫存 ≤ 1 的店舖（目標 max(保底×0.5, 3)），每店來源最多抽 30%（預設上限 3 件），之後再補一般缺貨。",
+            required_columns="基本欄位即可",
+            suggested_params="側邊欄可調「每店轉出件數上限」（3–10 件，預設 3）。",
+            watchouts=(
+                "補 0 目標是 max(保底 × 0.5, 3)，不會補滿 Safety Stock，亦不使用 MOQ。",
+                "若只想救斷貨店而不做一般缺貨補貨，請轉用 C1。",
+            ),
+            alternatives=(
+                ("C1", "只補 total ≤ N，完全不回落一般缺貨"),
+                ("C2", "需要跨 OM 調貨支援"),
+            ),
+            risk="低中",
+        )
+
+    if goal == "clearance":
+        nd_zero_only = bool(answers.get("nd_zero_only", True))
+        if nd_zero_only:
+            return ModeRecommendation(
+                primary_code="D2",
+                headline="精準清走無銷量 ND 死貨（RF 只收不出）",
+                why_fit="只由無銷售記錄（上月=0 且 MTD=0）的 ND 店出貨，絕不觸動有銷量 ND 或 RF 存貨，並自動避免來源剩 1 件。",
+                required_columns="基本欄位即可",
+                suggested_params="側邊欄可選「接收店舖數量限制」：不限（原有）/ 限 2 間（打包更集中）/ 限 2 間優化版（每店 target 放大 200% 補回總量）。",
+                watchouts=(
+                    "僅限同 OM 配對；沒有缺貨 RF 店的同 OM 群組不會產生建議。",
+                    "D2 不做單件合併後處理，但來源識別階段會避免剩 1 件。",
+                ),
+                alternatives=(
+                    ("D", "想連有銷量 ND 以及過剩 RF 店的存貨都一齊清出"),
+                    ("ND4", "想把無銷量 ND 貨直接轉去其他零庫存有銷量的 ND 店"),
+                ),
+                risk="低",
+            )
+        return ModeRecommendation(
+            primary_code="D",
+            headline="全面清出 ND（含銷量）並配合 RF 過剩貨源",
+            why_fit="將全部 ND 店淨庫存清出（無銷量標「ND清貨轉出」，有銷量標「ND轉出」），並同時調動同 OM 過剩 RF（按 50% 上限）補缺貨店。",
+            required_columns="基本欄位即可",
+            suggested_params="無額外模式參數；僅限同 OM 配對。",
+            watchouts=(
+                "注意：D 模式連「有銷量的 ND 店」都會全數清出，且 RF 來源走 B 規則（50% 上限）。",
+                "若只想清無銷量死貨 ND、不想動 RF 存貨，請改用 D2。",
+            ),
+            alternatives=(
+                ("D2", "只清無銷量 ND，且 RF 店只收不出"),
+            ),
+            risk="中",
+        )
+
+    if goal == "target":
+        also_zero = bool(answers.get("also_zero", False))
+        if also_zero:
+            return ModeRecommendation(
+                primary_code="F",
+                headline="優先滿足 Target 店，同時幫其他店補 0",
+                why_fit="先滿足所有填寫 Target 的店舖（不論 ND 或 RF 均可收），其餘來源再按 C 模式規則幫其他店舖補 0，支援跨 OM。",
+                required_columns="基本欄位 ＋ Target 欄（填正整數）",
+                suggested_params="側邊欄可勾選「優先滿足小型目標」（需求小的店優先補滿）。",
+                watchouts=(
+                    "Target 是「追加接收量」而非「補至量」（現有 2、Target 6 → 系統會嘗試再補 6 件）。",
+                    "F 模式對 Target 保護只限同一 Article，不設全店跨 SKU 保護；如需嚴格集中只補 Target，用 F2/F3/NST。",
+                ),
+                alternatives=(
+                    ("F2", "只想集中補 Target 店，不理會非 Target 店"),
+                    ("NST", "新店鋪貨，想保護舊店（RF 留 2 件＋75% 上限）"),
+                ),
+                risk="中高",
+            )
+
+        protection = answers.get("rf_protection", "nst")
+        if protection == "f2":
+            return ModeRecommendation(
+                primary_code="F2",
+                headline="不計代價集中滿足 Target 店",
+                why_fit="只給 Target 店收貨（ND/RF 皆可），RF 來源不設保留下限，務求最大化達成 Target；Windy 目標店會優先從同 OM 無 Target 的 Windy 店提取。",
+                required_columns="基本欄位 ＋ Target 欄（填正整數）",
+                suggested_params="側邊欄可選「HD 店舖轉出設定」（預設禁止／最後優先）及「優先滿足小型目標」。",
+                watchouts=(
+                    "全域 Target 保護：只要某店在任何一個 SKU 有 Target，該店全部 SKU 都不會作來源出貨。",
+                    "Target 是「追加接收量」，不是補至目標量。",
+                ),
+                alternatives=(
+                    ("F3", "想為 RF 來源店保留至少 2 件陳列底"),
+                    ("NST", "新店鋪貨，需要 75% 上限＋庫存<3不出＋限制出貨店數"),
+                ),
+                risk="高",
+            )
+        if protection == "f3":
+            return ModeRecommendation(
+                primary_code="F3",
+                headline="集中補 Target，同時為 RF 來源保留 2 件",
+                why_fit="繼承 F2 全部規則（僅 Target 收貨、Windy 優先同區、全域 Target 保護），但要求 RF 來源轉後至少留 2 件，並由高庫存店優先出貨。",
+                required_columns="基本欄位 ＋ Target 欄（填正整數）",
+                suggested_params="側邊欄可選「HD 店舖轉出設定」及「優先滿足小型目標」。",
+                watchouts=(
+                    "RF 跨 OM 與同 OM 同等優先（無降級懲罰），方便快速補齊 Target。",
+                    "若仍擔心單店一次被抽走過多比例或出貨店太散，改用 NST。",
+                ),
+                alternatives=(
+                    ("NST", "加設 RF 最多抽 75%、庫存 <3 不出及單 SKU 最多出貨店數"),
+                    ("F2", "不設 RF 保留 2 件，務求盡量補滿 Target"),
+                ),
+                risk="中高",
+            )
+        return ModeRecommendation(
+            primary_code="NST",
+            headline="新店開業 / 重點店鋪貨首選（最保護舊店）",
+            why_fit="專為 New Shop Target 設計：只補 Target 店，同時對 RF 來源設三重保護（留 ≥2 件、最多抽淨存 75%、庫存 <3 不出），並可限制每 SKU 最多由幾間店出貨。",
+            required_columns="基本欄位 ＋ Target 欄（填正整數）",
+            suggested_params="側邊欄可設「同一 SKU 轉出店舖數量上限」（10 間 / 20 間 / 不限制）、「HD 轉出」及「優先滿足小型目標」。",
+            watchouts=(
+                "因 RF 轉出限制較嚴，部分 Target 可能無法 100% 滿足，屬保護舊店的預期行為。",
+                "Target 是「追加接收量」，且有全域 Target 保護（任何 SKU 有 Target 的店全店不出貨）。",
+            ),
+            alternatives=(
+                ("F3", "想取消 75% 上限與店數上限，只保留「RF 留 2 件」"),
+                ("F2", "不設 RF 保護，全力追 Target 達成率"),
+            ),
+            risk="中",
+        )
+
+    if goal == "forced":
+        cross_om = bool(answers.get("cross_om", False))
+        if cross_om:
+            return ModeRecommendation(
+                primary_code="E2",
+                headline="跨 OM 強制清空 ALL 標記商品",
+                why_fit="將 Excel 中 ALL 欄非空的商品行全數轉出，優先同 OM 配對，不足時自動跨 OM 分配給 RF 店（接收上限保底 × 2）。",
+                required_columns="基本欄位 ＋ ALL 欄（任何非空值都會觸發，包括填 0）",
+                suggested_params="側邊欄可設「出貨店舖配對接收店數限制」（優先 1 間 / 最多 2 間 / 不限制）。",
+                watchouts=(
+                    "ALL 欄只檢查是否非空，填 0 或文字一樣會觸發強制轉出；空白則 0 建議不報錯。",
+                    "跨 OM 仍受 HD 不可轉 HA/HB/HC、Windy 只轉 Windy 限制。",
+                ),
+                alternatives=(
+                    ("E1", "想限制在同 OM 內消化"),
+                    ("E1b", "同 OM 消化，並優先分給遊客鋪（T）與混合店（M）"),
+                ),
+                risk="高",
+            )
+        prefer_type = bool(answers.get("prefer_type", False))
+        if prefer_type:
+            return ModeRecommendation(
+                primary_code="E1b",
+                headline="同 OM 強制清空 ALL 商品，優先分給遊客鋪／混合店",
+                why_fit="同樣強制全數轉出 ALL 標記行，限同 OM 消化，但接收端會按 Type=T（遊客區）→ Type=M（混合型）→ 其他排序。",
+                required_columns="基本欄位 ＋ ALL 欄 ＋ Type 欄",
+                suggested_params="側邊欄可設「出貨店舖配對接收店數限制」（優先 1 間 / 最多 2 間 / 不限制）。",
+                watchouts=(
+                    "ALL 欄任何非空值都會觸發強制轉出，請上載前核對 ALL 標記。",
+                    "僅限同 OM 配對；如需跨 OM 消化，請改用 E2。",
+                ),
+                alternatives=(
+                    ("E1", "無需按 Type=T/M 排序"),
+                    ("E2", "同 OM 消化不完，需要跨 OM 接收"),
+                ),
+                risk="中高",
+            )
+        return ModeRecommendation(
+            primary_code="E1",
+            headline="同 OM 強制清空 ALL 標記商品",
+            why_fit="針對 ALL 欄有標記的商品行全數轉出，不理會 Safety 與銷量，全部在同 OM 內的 RF 店消化（上限保底 × 2）。",
+            required_columns="基本欄位 ＋ ALL 欄（任何非空值都會觸發）",
+            suggested_params="側邊欄可設「出貨店舖配對接收店數限制」（優先 1 間 / 最多 2 間 / 不限制）。",
+            watchouts=(
+                "ALL 欄只檢查非空，即使填 0 也會強制轉出；空白行不會報錯，直接略過。",
+                "若同 OM 接收容量不足，剩餘貨量會留待缺口報表，可改用 E2 跨 OM 消化。",
+            ),
+            alternatives=(
+                ("E1b", "想優先分給同 OM 內的遊客鋪（T）及混合店（M）"),
+                ("E2", "允許跨 OM 消化"),
+            ),
+            risk="中高",
+        )
+
+    if goal == "nd_mutual":
+        nd_scope = answers.get("nd_scope", "zero_only")
+        if nd_scope == "zero_only":
+            sales_only = bool(answers.get("sales_only", True))
+            if sales_only:
+                return ModeRecommendation(
+                    primary_code="ND4",
+                    headline="只救「零庫存且有銷量」的 ND 店（同 OM）",
+                    why_fit="避免把貨補進從未賣過的死貨店；來源端更聰明——無銷量來源店全數轉出，有銷量來源店自動保留 3 件。",
+                    required_columns="基本欄位即可",
+                    suggested_params="側邊欄可設「出貨店舖配對接收店數限制」（優先 1 間 / 最多 2 間 / 不限制）。",
+                    watchouts=(
+                        "僅限同 OM 配對，且只補零庫存 ND 店，不回落一般缺貨。",
+                        "接收目標為 max(保底 × 0.5, 3)。",
+                    ),
+                    alternatives=(
+                        ("ND3", "連無銷量的零庫存 ND 店都要補，且全部來源一律留 3 件"),
+                        ("ND1", "不限零庫存，想按 2 倍銷量互相補貨並兼顧 RF 緊急缺貨"),
+                    ),
+                    risk="低",
+                )
+            return ModeRecommendation(
+                primary_code="ND3",
+                headline="同 OM 救所有零庫存 ND 店（來源留 3 件）",
+                why_fit="打破 ND 不收貨限制，針對所有零庫存 ND 店（含無銷量）補貨至 max(保底×0.5, 3)，來源店一律保留 3 件。",
+                required_columns="基本欄位即可",
+                suggested_params="側邊欄可設「出貨店舖配對接收店數限制」（優先 1 間 / 最多 2 間 / 不限制）。",
+                watchouts=(
+                    "無銷量的零庫存 ND 店也會收貨；如只想補有銷售記錄的店，請用 ND4。",
+                    "來源店淨庫存必須 > 3 才會出貨。",
+                ),
+                alternatives=(
+                    ("ND4", "只補有銷量的零庫存 ND，且無銷量來源不留 3 件全數清出"),
+                    ("ND1", "按 2 倍銷量互相補貨，並兼顧 RF 緊急缺貨"),
+                ),
+                risk="低中",
+            )
+
+        cross_om = bool(answers.get("cross_om", False))
+        if cross_om:
+            return ModeRecommendation(
+                primary_code="ND2",
+                headline="跨 OM 的 ND 互相補貨（按 2 倍銷量）",
+                why_fit="打破 ND 只出不入並允許跨 OM：先救 RF 緊急缺貨，再按近 2 個月銷量由高至低幫有銷量 ND 補貨（上限 2 × 近 2 月銷量）。",
+                required_columns="基本欄位即可",
+                suggested_params="側邊欄可設「出貨店舖配對接收店數限制」（優先 1 間 / 最多 2 間 / 不限制）。",
+                watchouts=(
+                    "跨 OM 仍遵守 Windy 只轉 Windy、HD 不轉 HA/HB/HC。",
+                    "來源店不設保留件數，最高銷量店受保護不出貨。",
+                ),
+                alternatives=(
+                    ("ND1", "只限同 OM 內 ND 互轉"),
+                    ("ND4", "只想救零庫存有銷量 ND，且有銷量來源要留 3 件"),
+                ),
+                risk="中",
+            )
+        return ModeRecommendation(
+            primary_code="ND1",
+            headline="同 OM 的 ND 互相補貨（按 2 倍銷量）",
+            why_fit="在同 OM 內優先由零銷量 ND 出貨，先救 RF 緊急缺貨，再把貨調往高銷量 ND 店（上限 2 × 近 2 月銷量），零銷量 ND 不可收貨。",
+            required_columns="基本欄位即可",
+            suggested_params="側邊欄可設「出貨店舖配對接收店數限制」（優先 1 間 / 最多 2 間 / 不限制）。",
+            watchouts=(
+                "來源店不設保留件數（無銷量來源優先全出），僅最高銷量店受保護。",
+                "如想只救零庫存 ND 並為有銷量來源留 3 件，請改用 ND4。",
+            ),
+            alternatives=(
+                ("ND2", "需要跨 OM 互相補貨"),
+                ("ND4", "只補零庫存有銷量 ND，並保護有銷量來源留 3 件"),
+            ),
+            risk="低中",
+        )
+
+    # goal == "sku_cap"
+    direct_d001 = bool(answers.get("direct_d001", False))
+    if direct_d001:
+        return ModeRecommendation(
+            primary_code="精簡SKU(退D001)",
+            headline="不做店舖配對，超額存貨全部直接退回中央倉 D001",
+            why_fit="RF 超出 Cap（max(保底×2, 近 2 月銷×2)）的部分與 ND 存貨，全部直接輸出退回 D001 的建議，方便一次過集中退倉。",
+            required_columns="基本欄位即可（Last 2 Month Sold Qty 可選，缺省時自動回落）",
+            suggested_params="無額外模式參數。",
+            watchouts=(
+                "完全不做店與店配對，亦不受跨 OM 規則限制。",
+                "只剩 1 件（RF 與 ND 相同）以及 Supply Source 為 1 或 4 的貨品不會退 D001。",
+            ),
+            alternatives=(
+                ("精簡SKU(限同OM)", "想先在同 OM 店與店補貨，剩餘才退 D001（或選擇不退）"),
+                ("精簡SKU(跨OM)", "想先跨 OM 店與店補貨，剩餘再退 D001"),
+            ),
+            risk="中",
+        )
+
+    cross_om = bool(answers.get("cross_om", False))
+    if cross_om:
+        return ModeRecommendation(
+            primary_code="精簡SKU(跨OM)",
+            headline="先跨 OM 店舖互相補至上限，剩餘一律退 D001",
+            why_fit="以 Cap = max(保底×2, 近 2 月銷×2) 為準，先跨 OM 把超額貨補去不足 Cap 的 RF 店，配不完的自動建議退回 D001。",
+            required_columns="基本欄位即可（Last 2 Month Sold Qty 可選）",
+            suggested_params="無額外模式參數；剩餘一律退 D001。",
+            watchouts=(
+                "跨 OM 仍遵守 Windy 只轉 Windy、HD 不轉 HA/HB/HC。",
+                "只剩 1 件及 Supply Source 為 1／4 不退 D001。",
+            ),
+            alternatives=(
+                ("精簡SKU(限同OM)", "限同 OM 配對，且可選擇「不退 D001（留在店舖）」"),
+                ("精簡SKU(退D001)", "不做店舖配對，全部直接退 D001"),
+            ),
+            risk="中",
+        )
+
+    return ModeRecommendation(
+        primary_code="精簡SKU(限同OM)",
+        headline="同 OM 壓存貨，自由決定剩餘退不退 D001",
+        why_fit="先在同 OM 內把超出 Cap（max(保底×2, 近 2 月銷×2)）的存貨調給不足的 RF 店；剩餘無法配對的數量可於側邊欄自由選「退回 D001」或「不退 D001（留在店舖）」。",
+        required_columns="基本欄位即可（Last 2 Month Sold Qty 可選）",
+        suggested_params="側邊欄「剩餘庫存處理」：退回 D001（預設）／不退 D001（留在店舖）。",
+        watchouts=(
+            "轉給 RF 店最少 2 件起；只剩 1 件及 Supply Source 為 1／4 本身不會退 D001。",
+            "如需跨區先配對再退倉，改用「精簡SKU(跨OM)」。",
+        ),
+        alternatives=(
+            ("精簡SKU(跨OM)", "想允許跨 OM 先配對，再將剩餘退 D001"),
+            ("精簡SKU(退D001)", "完全不做店舖配對，全部直接退 D001"),
+        ),
+        risk="低中",
+    )

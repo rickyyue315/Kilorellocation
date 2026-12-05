@@ -16,8 +16,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import mode_spec as MS  # noqa: E402
 import scenarios as SC  # noqa: E402
 
-VERSION = "v2.38.6"
-TODAY = date(2026, 11, 4).isoformat()
+VERSION = "v2.39.0"
+TODAY = date(2026, 12, 5).isoformat()
 OUT_DIR = Path(__file__).resolve().parents[1] / "docs"
 OUT_HTML = OUT_DIR / "KiLo_30模式邏輯審查.html"
 OUT_MD = OUT_DIR / "KiLo_30模式邏輯審查.md"
@@ -805,12 +805,12 @@ def build_html() -> str:
 </head>
 <body>
 <nav class="toc">
-  <div class="toc-title">KiLo 模式審查</div>
+  <div class="toc-title">KiLo 選模式導覽</div>
   <a href="#overview">0　一頁看懂</a>
-  <a href="#floor">1　保底主體</a>
-  <a href="#pipeline">2　全局流程</a>
-  <a href="#common">3　共通規則</a>
-  <a href="#map">4　模式地圖</a>
+  <a href="#map">1　模式地圖（先選模式）</a>
+  <a href="#floor">2　保底主體與優先店</a>
+  <a href="#pipeline">3　全局流程</a>
+  <a href="#common">4　共通規則</a>
   <a href="#index">5　30 模式總表</a>
   <h5>家族</h5>
   {''.join(f'<a href="#fam-{k}">{E(v["title"])}</a>' for k, v in MS.FAMILIES.items())}
@@ -822,14 +822,14 @@ def build_html() -> str:
 </nav>
 <div class="main">
 <header class="hero"><div class="wrap">
-  <div class="kicker">Logic Audit · 30 Modes</div>
-  <h1>KiLo 調貨系統：30 模式邏輯審查</h1>
-  <p class="sub">逐個模式拆解「來源 → 可轉量 → 配對 → 接收 → 後處理」，附可重跑的模擬範例、不能處理的情景，以及文件與程式之間的落差。香港書面語，關鍵術語保留英文。</p>
+  <div class="kicker">Mode Selection Guide & Logic Audit · 30 Modes</div>
+  <h1>KiLo 調貨系統：選對模式導覽與 30 模式邏輯審查</h1>
+  <p class="sub">先用「模式地圖」按今次營運目的快速鎖定模式，再按需查閱保底主體、家族對照、逐個模式的「來源 → 可轉量 → 配對 → 接收 → 後處理」與可重跑模擬範例。香港書面語，關鍵術語保留英文。</p>
   <div class="meta">
     <span>版本 <b>{VERSION}</b></span>
     <span>模式 <b>30</b>　家族 <b>9</b></span>
     <span>保底主體 <b>Safety / Turnday</b></span>
-    <span>核對方式 <b>程式碼逐行 + 實際執行</b></span>
+    <span>跨模式功能 <b>關注優先店舖 / I14 自動識別</b></span>
     <span>日期 <b>{TODAY}</b></span>
   </div>
 </div></header>
@@ -841,13 +841,13 @@ def build_html() -> str:
 <p class="lede">30 個模式不是 30 套獨立演算法，而是同一個五段式管線上的開關組合。先看管線，再看家族，最後才看單一模式，會比較容易發現「為甚麼這個模式會這樣做」。</p>
 <div class="pipeline-wrap">{svg_pipeline()}</div>
 <div class="grid3">
-  <div class="mini"><b>① 兩個保底主體</b><p style="margin:6px 0 0;font-size:12.8px;">Safety Stock（現行）或 Turnday（日均銷量 × 日數）。Turnday 會把 Safety 欄換成計算值，其餘 30 個模式不變（<a href="#floor">第 1 節有圖解</a>）。</p></div>
-  <div class="mini"><b>② 兩種分組</b><p style="margin:6px 0 0;font-size:12.8px;">同 OM 模式按 Article + OM 分組；跨 OM 模式只按 Article 分組，所有 OM 一起競爭來源。</p></div>
-  <div class="mini"><b>③ 三種需求</b><p style="margin:6px 0 0;font-size:12.8px;">缺貨（Safety）、補 0（total ≤ 1 或 0）、Target（指定追加量）。模式之間最大的差別是「只認哪一種需求」。</p></div>
+  <div class="mini"><b>① 先問目的選模式</b><p style="margin:6px 0 0;font-size:12.8px;">直接看 <a href="#map">第 1 節模式地圖</a>，6 個分支＋10 大情境速查，30 秒鎖定 1–2 個候選模式。</p></div>
+  <div class="mini"><b>② 兩個保底主體</b><p style="margin:6px 0 0;font-size:12.8px;">Safety Stock（固定）或 Turnday（日均銷量 × N 日）。切換主體只換保底數值，其餘 30 模式邏輯不變（<a href="#floor">第 2 節圖解</a>）。</p></div>
+  <div class="mini"><b>③ 全模式可疊加「關注優先店舖」</b><p style="margin:6px 0 0;font-size:12.8px;">v2.39.0 新增：上載後輸入 Site Code，列入店舖在任何模式下均享有「接收排最優先 ＋ 禁止轉出」。</p></div>
 </div>
 <div class="box accent">
-  <h4>如何使用本文件</h4>
-  <p style="margin:0;font-size:13.4px;">先用「模式地圖」定位你關心的模式 → 在家族比較表確認它與鄰近模式的分別 → 細讀該模式卡片的四段式流程與模擬範例 → 最後用「不能處理的情景」檢查你的營運場景是否踩到邊界。第 6 節列出 15 條審查發現，可直接當修正清單。</p>
+  <h4>3 步選對模式（閱讀次序）</h4>
+  <p style="margin:0;font-size:13.4px;">① 用下方「模式地圖」按目的定位家族 → ② 跳到該家族比較表分辨鄰近模式（例如 A vs A1、D vs D2、F2 vs NST）→ ③ 核對該模式卡片的必填欄位與「不能處理的情景」。技術同事另可查閱第 6 節審查發現。</p>
 </div>
 <div class="box">
   <h4>核對方法與可信度</h4>
@@ -857,9 +857,33 @@ def build_html() -> str:
 </div>
 </section>
 
+<section id="map">
+<h2>1　模式地圖：先問目的，再選模式</h2>
+<p class="lede">同一個營運問題往往有 2–4 個模式可用。先按「這批貨的目的」分流；如果同時符合多個分支，通常先處理強制（E）與 Target（F），再做補 0（C），最後才做常規加減（A／B）。</p>
+<div class="pipeline-wrap">{svg_decision_tree()}</div>
+<div class="box" style="margin-top:6px;">
+  <h4>情境對照：同一個問題，通常有兩個模式可選</h4>
+  {scenario_table()}
+  <p class="note" style="margin:10px 0 0;">「首選」是較常用的一方；「次選」是常見替代，兩者的實際差異（上限、跨 OM、接收限制）見對應家族卡片。</p>
+</div>
+<div class="legend">
+  <span><i class="dot" style="background:#dc2626"></i>E 強制</span>
+  <span><i class="dot" style="background:#0f766e"></i>F 目標</span>
+  <span><i class="dot" style="background:#d97706"></i>C 補 0</span>
+  <span><i class="dot" style="background:#b45309"></i>D 清貨</span>
+  <span><i class="dot" style="background:#0891b2"></i>ND 互轉</span>
+  <span><i class="dot" style="background:#2563eb"></i>A／B 基礎</span>
+  <span><i class="dot" style="background:#475569"></i>精簡 SKU</span>
+</div>
+</section>
+
 <section id="floor">
-<h2>1　保底主體：Safety 與 Turnday</h2>
+<h2>2　保底主體（Safety / Turnday）與關注優先店舖</h2>
 <p class="lede">30 個模式共用同一個「保底」概念：低於保底要補，高於保底才可以轉出。分別只在這個數字從哪來 —— <b>Safety Stock</b> 是上載檔的固定值；<b>Turnday</b> 是按日均銷量算出的浮動值。切換主體只換數字，不換任何配對邏輯。</p>
+<div class="box accent">
+  <h4>⭐ 跨模式選填功能：關注優先店舖（Priority Sites · v2.39.0）</h4>
+  <p style="margin:0;font-size:13.3px;">毋須為了保護個別重點店而更換模式。檔案首次讀取後，可在「🏠 調貨系統」STEP 2 直接輸入或從 Excel 貼上 Site Code；列入的店舖於所選模式下享有 <b>接收排最優先 ＋ 禁止轉出</b>（OM 規則跟隨所選模式，留空則完全不影響既有 30 模式）。另系統已支援 <b>I14 報表自動識別</b>與尾部 Total／Applied filters 註腳自動剔除。</p>
+</div>
 <div class="chips">
   <span class="chip chip-label">套用位置</span>
   <span class="chip">前處理之後</span>
@@ -892,7 +916,7 @@ def build_html() -> str:
 </section>
 
 <section id="pipeline">
-<h2>2　全局流程</h2>
+<h2>3　全局流程</h2>
 <p>每次分析只跑一個模式。文件上載後，系統先做資料前處理與（可選）Turnday 換算，再按模式分組、識別來源與接收店、逐回合配對，最後做單件合併與優先級分組。</p>
 <div class="grid2">
   <div class="box"><h4>輸入前設</h4>
@@ -915,7 +939,7 @@ def build_html() -> str:
 </section>
 
 <section id="common">
-<h2>3　共通規則（所有模式都適用）</h2>
+<h2>4　共通規則（所有模式都適用）</h2>
 <div class="grid2">
   <div class="mini"><b>身份與角色</b>
     <ul style="margin:8px 0 0;padding-left:18px;font-size:12.8px;">
@@ -964,26 +988,6 @@ def build_html() -> str:
 <div class="note">共通規則看似簡單，但「ND 不可收」與「Windy／HD」在不同模式有不同例外；審查單一模式時，請以該卡片的「來源／接收」為準，不要只用這節的概括。</div>
 </section>
 
-<section id="map">
-<h2>4　模式地圖：先問目的，再選模式</h2>
-<p>同一個營運問題往往有 2–4 個模式可用。以下決策樹按「這批貨的目的」分流；如果同時符合多個分支，通常先處理強制（E）與 Target（F），再做補 0（C），最後才做常規加減（A／B）。</p>
-<div class="pipeline-wrap">{svg_decision_tree()}</div>
-<div class="box" style="margin-top:6px;">
-  <h4>情境對照：同一個問題，通常有兩個模式可選</h4>
-  {scenario_table()}
-  <p class="note" style="margin:10px 0 0;">「首選」是較常用的一方；「次選」是常見替代，兩者的實際差異（上限、跨 OM、接收限制）見對應卡片。最終仍要按第 6 節的發現與營運限制選擇。</p>
-</div>
-<div class="legend">
-  <span><i class="dot" style="background:#dc2626"></i>E 強制</span>
-  <span><i class="dot" style="background:#0f766e"></i>F 目標</span>
-  <span><i class="dot" style="background:#d97706"></i>C 補 0</span>
-  <span><i class="dot" style="background:#b45309"></i>D 清貨</span>
-  <span><i class="dot" style="background:#0891b2"></i>ND 互轉</span>
-  <span><i class="dot" style="background:#2563eb"></i>A／B 基礎</span>
-  <span><i class="dot" style="background:#475569"></i>精簡 SKU</span>
-</div>
-</section>
-
 <section id="index">
 <h2>5　30 模式總表</h2>
 <p>按家族排列；點擊模式代號可跳到該卡片。模式名稱按閱讀需要加上空格與全形括號，程式與側邊欄以 code（A、B2、ND3…）為準。風險等級是「對營運的潛在影響」，不是系統穩定性。</p>
@@ -1009,14 +1013,14 @@ def build_html() -> str:
 
 <section id="appendix">
 <h2>7　附錄</h2>
-<h3 style="margin-top:22px;">6.1　公式與常數</h3>
+<h3 style="margin-top:22px;">7.1　公式與常數</h3>
 {formula_table()}
-<h3 style="margin-top:28px;">6.2　模式參數</h3>
+<h3 style="margin-top:28px;">7.2　模式參數</h3>
 {params_table()}
-<h3 style="margin-top:28px;">6.3　欄位需求矩陣</h3>
+<h3 style="margin-top:28px;">7.3　欄位需求矩陣</h3>
 <p style="font-size:13px;">「基本欄位」指 Article／OM／RP Type／Site／SaSa Net Stock／Pending Received／Safety Stock／Last Month Sold Qty／MTD Sold Qty／MOQ。Type／Target／ALL 即使缺失，系統也會自動建空欄，但結果會受影響。</p>
 {field_matrix()}
-<h3 style="margin-top:28px;">6.4　名詞對照</h3>
+<h3 style="margin-top:28px;">7.4　名詞對照</h3>
 {glossary()}
 <div class="footer">
   <p>KiLo 庫存調貨建議系統 · 30 模式邏輯審查 · {VERSION} · 產生日期 {TODAY}</p>

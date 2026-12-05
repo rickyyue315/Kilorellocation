@@ -175,12 +175,19 @@ def render_sidebar() -> Dict:
         st.markdown("---")
 
         st.markdown('<div class="side-step"><span class="side-step__num">2</span>⚙️ 選擇轉貨模式</div>', unsafe_allow_html=True)
-        st.markdown('<div class="side-hint">30 個模式一次列出（不分類）；框內上下捲動瀏覽，下方即時顯示必填欄位與詳解</div>', unsafe_allow_html=True)
+        st.markdown('<div class="side-hint">不確定選哪個模式？先到上方「🧭 模式導覽與說明」用 3 步選模式助手一鍵套用</div>', unsafe_allow_html=True)
+        _ui_options = get_ui_options()
+        _pending_mode = st.session_state.pop("_pending_transfer_mode", None)
+        if _pending_mode and _pending_mode in _ui_options:
+            st.session_state["transfer_mode"] = _pending_mode
+        _pending_notice = st.session_state.pop("_pending_transfer_mode_notice", None)
+        if _pending_notice:
+            st.success(f"🧭 已由選模式導覽套用：**{_pending_notice}**")
         # 原生固定高度捲動容器（不依賴 CSS 選內部 DOM，跨版本穩定上下捲動）
         with st.container(height=360):
             transfer_mode = st.radio(
                 "選擇轉貨模式",
-                get_ui_options(),
+                _ui_options,
                 key='transfer_mode',
                 help="選擇適合的調貨模式（全部 30 個模式，不分組）",
                 label_visibility="collapsed",
@@ -343,8 +350,8 @@ def render_sidebar() -> Dict:
         )
 
         with st.expander(f"📋 目前模式詳解：{mode_code}", expanded=False):
-            st.markdown(MODE_DOCS.get(mode_code, "（此模式暫無詳細說明，請參考「📖 模式教學」分頁。）"))
-            st.caption("💡 完整 30 個模式的圖例教學，請切換上方「📖 模式教學」分頁。")
+            st.markdown(MODE_DOCS.get(mode_code, "（此模式暫無詳細說明，請參考「🧭 模式導覽與說明」分頁。）"))
+            st.caption("💡 想比較相近模式或用 3 步助手選模式，請切換上方「🧭 模式導覽與說明」分頁。")
 
         with st.expander("📋 通用規則（轉出類型／接收條件）", expanded=False):
             st.markdown(GENERAL_DOCS)

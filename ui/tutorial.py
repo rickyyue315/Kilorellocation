@@ -1,10 +1,22 @@
-"""教學分頁 — 30 模式邏輯審查（docs/KiLo_30模式邏輯審查.html 以 iframe 嵌入）
+"""模式導覽與說明分頁 — 以「幫用家選對模式」為核心的互動導覽 + 完整 30 模式邏輯審查。
 """
 
 from pathlib import Path
+from typing import Dict, Optional
 
+import pandas as pd
 import streamlit as st
 import streamlit.components.v1 as components
+
+from models.mode_registry import get_mode_def_by_code, get_ui_options
+from ui.mode_docs import MODE_DOCS
+from ui.mode_guide import (
+    FAMILY_DECISION_GUIDES,
+    GOALS,
+    QUICK_SCENARIOS,
+    ModeRecommendation,
+    recommend_mode,
+)
 
 _AUDIT_HTML_PATH = Path(__file__).resolve().parent.parent / 'docs' / 'KiLo_30模式邏輯審查.html'
 
@@ -18,6 +30,14 @@ _AUDIT_EMBED_CSS = """
 </style>
 """
 
+_RISK_BADGE_STYLE = {
+    "低": ("#ECFDF5", "#15803D", "#A7F3D0"),
+    "低中": ("#F0FDFA", "#0F766E", "#99F6E4"),
+    "中": ("#FFFBEB", "#B45309", "#FDE68A"),
+    "中高": ("#FFF7ED", "#C2410C", "#FED7AA"),
+    "高": ("#FEF2F2", "#B91C1C", "#FECACA"),
+}
+
 
 @st.cache_data(show_spinner=False, max_entries=2)
 def _load_audit_html(path: str, mtime: float) -> str:
@@ -25,7 +45,383 @@ def _load_audit_html(path: str, mtime: float) -> str:
     return Path(path).read_text(encoding="utf-8")
 
 
-def _render_audit_page():
+def _find_ui_option_for_code(mode_code: str) -> Optional[str]:
+    """由 mode code 找回側邊欄 radio 的完整選項字串（CODE: name）。"""
+    for opt in get_ui_options():
+        code = opt.split(":", 1)[0].strip() if ":" in opt else opt.strip()
+        if code == mode_code:
+            return opt
+    return None
+
+
+def _apply_mode_to_sidebar(mode_code: str) -> None:
+    """透過 pending key 通知側邊欄在下一次 rerun 切換模式，避免 widget state 衝突。"""
+    option = _find_ui_option_for_code(mode_code)
+    if option:
+        st.session_state["_pending_transfer_mode"] = option
+        st.session_state["_pending_transfer_mode_notice"] = mode_code
+        st.rerun()
+
+
+def _render_risk_badge_html(risk: str) -> str:
+    bg, fg, bd = _RISK_BADGE_STYLE.get(risk, ("#F8FAFC", "#475569", "#E2E8F0"))
+    return (
+        f'<span style="display:inline-block;font-size:12px;font-weight:700;'
+        f'padding:2px 10px;border-radius:999px;background:{bg};color:{fg};'
+        f'border:1px solid {bd};">風險：{risk}</span>'
+    )
+
+
+def _render_recommendation_card(rec: ModeRecommendation) -> None:
+    """顯示互動助手的推薦結果卡片＋一鍵套用按鈕。"""
+    mode_def = get_mode_def_by_code(rec.primary_code)
+    mode_name = mode_def.name if mode_def else rec.primary_code
+    current_opt = str(st.session_state.get("transfer_mode", ""))
+    current_code = current_opt.split(":", 1)[0].strip() if ":" in current_opt else current_opt.strip()
+    is_already_selected = (current_code == rec.primary_code)
+
+    st.markdown(
+        f"""
+        <div style="background:#FFFFFF;border:2px solid #0F766E;border-radius:14px;padding:18px 20px;margin:10px 0 14px;box-shadow:0 4px 16px rgba(15,118,110,0.08);">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
+                <div>
+                    <span style="font-size:12px;font-weight:700;color:#0F766E;letter-spacing:.08em;text-transform:uppercase;">推薦首選模式</span>
+                    <div style="font-size:22px;font-weight:800;color:#0F172A;margin-top:2px;">
+                        {rec.primary_code} — {mode_name}
+                    </div>
+                </div>
+                <div>{_render_risk_badge_html(rec.risk)}</div>
+            </div>
+            <p style="font-size:15px;font-weight:600;color:#0F766E;margin:0 0 8px;">{rec.headline}</p>
+            <p style="font-size:14px;color:#334155;margin:0 0 12px;line-height:1.65;">{rec.why_fit}</p>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;background:#F8FAFC;border:1px solid #E2E8F0;border-radius:10px;padding:12px 14px;font-size:13px;">
+                <div><strong style="color:#0F172A;">🧾 必填 Excel 欄位</strong><br><span style="color:#475569;">{rec.required_columns}</span></div>
+                <div><strong style="color:#0F172A;">⚙️ 建議側邊欄參數</strong><br><span style="color:#475569;">{rec.suggested_params}</span></div>
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    btn_col, hint_col = st.columns([1.3, 2.7])
+    with btn_col:
+        if is_already_selected:
+            st.button(
+                f"✓ 側邊欄已選用 {rec.primary_code}",
+                disabled=True,
+                key=f"guide_applied_{rec.primary_code}",
+                width="stretch",
+            )
+        else:
+            if st.button(
+                f"✅ 一鍵套用「{rec.primary_code}」到側邊欄",
+                type="primary",
+                key=f"guide_apply_{rec.primary_code}",
+                width="stretch",
+            ):
+                _apply_mode_to_sidebar(rec.primary_code)
+    with hint_col:
+        if is_already_selected:
+            st.caption("已為目前模式，可直接切換到「🏠 調貨系統」上載檔案執行。")
+        else:
+            st.caption("按下後側邊欄會自動切換至此模式，再返「🏠 調貨系統」上載分析即可。")
+
+    if rec.watchouts:
+        st.markdown("**⚠️ 使用前留意**")
+        for w in rec.watchouts:
+            st.markdown(f"- {w}")
+
+    if rec.alternatives:
+        st.markdown("**🔀 幾時改用相近模式？**")
+        alt_cols = st.columns(len(rec.alternatives))
+        for idx, (alt_code, reason) in enumerate(rec.alternatives):
+            with alt_cols[idx]:
+                st.markdown(
+                    f'<div style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:10px;padding:10px 12px;font-size:13px;height:100%;">'
+                    f'<strong style="color:#0F172A;">{alt_code}</strong><br>'
+                    f'<span style="color:#475569;">{reason}</span></div>',
+                    unsafe_allow_html=True,
+                )
+                if st.button(
+                    f"改用 {alt_code}",
+                    key=f"guide_alt_{rec.primary_code}_{alt_code}_{idx}",
+                    width="stretch",
+                ):
+                    _apply_mode_to_sidebar(alt_code)
+
+    with st.expander(f"📋 展開查看「{rec.primary_code}」完整規則摘要", expanded=False):
+        st.markdown(MODE_DOCS.get(rec.primary_code, "暫無詳細說明。"))
+
+
+def _render_interactive_advisor() -> None:
+    """互動式 3 步選模式助手。"""
+    st.markdown("### 🧭 3 步幫你選對模式")
+    st.caption("毋須記熟 30 個代號：先揀今次調貨目的，再答 1–2 條簡單問題，系統即時推薦最適合的模式並可一鍵套用。")
+
+    goal_labels = {key: label for key, label, _desc in GOALS}
+    goal_descs = {key: desc for key, _label, desc in GOALS}
+    goal_keys = [key for key, _label, _desc in GOALS]
+
+    col_q, col_a = st.columns([1.05, 1.35], gap="large")
+
+    with col_q:
+        st.markdown("**第 1 步：今次調貨最主要嘅目的係咩？**")
+        goal = st.radio(
+            "今次調貨目的",
+            options=goal_keys,
+            format_func=lambda k: goal_labels[k],
+            key="guide_goal",
+            label_visibility="collapsed",
+        )
+        st.caption(goal_descs[goal])
+
+        st.markdown("---")
+        st.markdown("**第 2 步：確認你的營運條件**")
+        answers: Dict[str, object] = {}
+
+        if goal == "routine":
+            intensity_label = st.radio(
+                "調貨力度與店型需求",
+                [
+                    "保守穩陣（RF 最多抽 20%，轉後守住保底）",
+                    "積極騰空庫存（RF 最多抽 50%，無需 Type 欄）",
+                    "按店型優先補遊客鋪 T／混合店 M（Excel 有 Type 欄）",
+                ],
+                key="guide_routine_intensity",
+            )
+            if intensity_label.startswith("保守"):
+                answers["intensity"] = "conservative"
+                answers["avoid_one"] = st.checkbox(
+                    "避免來源店轉出後剛好剩 1 件（減少散貨）",
+                    value=False,
+                    key="guide_a_avoid_one",
+                )
+            elif intensity_label.startswith("積極"):
+                answers["intensity"] = "aggressive_basic"
+            else:
+                answers["intensity"] = "aggressive_type"
+                answers["cross_om"] = (
+                    st.radio(
+                        "是否允許跨 OM 配對？",
+                        ["僅同 OM（B2 系列）", "允許跨 OM（B3 系列）"],
+                        horizontal=True,
+                        key="guide_b_cross_om",
+                    )
+                    == "允許跨 OM（B3 系列）"
+                )
+                answers["keep_l_two"] = (
+                    st.radio(
+                        "Type=L 低銷量店（銷量≤2）如何處理？",
+                        ["全數轉出", "保留 2 件（加 L）"],
+                        horizontal=True,
+                        key="guide_b_keep_l",
+                    )
+                    == "保留 2 件（加 L）"
+                )
+                answers["protect_t"] = (
+                    st.radio(
+                        "Type=T 遊客鋪可否出貨？",
+                        ["可以出貨", "禁止出貨（加 a）"],
+                        horizontal=True,
+                        key="guide_b_protect_t",
+                    )
+                    == "禁止出貨（加 a）"
+                )
+
+        elif goal == "zero":
+            answers["fallback_general"] = (
+                st.radio(
+                    "補完零庫存／極低庫存後，需要順便補一般缺貨嗎？",
+                    ["不需要（只補門檻內店舖，絕不碰一般缺貨）", "需要（剩餘貨源回落補一般缺貨）"],
+                    key="guide_c_fallback",
+                )
+                == "需要（剩餘貨源回落補一般缺貨）"
+            )
+            if answers["fallback_general"]:
+                answers["cross_om"] = (
+                    st.radio(
+                        "是否允許跨 OM 支援？",
+                        ["僅同 OM", "允許跨 OM"],
+                        horizontal=True,
+                        key="guide_c_cross_om",
+                    )
+                    == "允許跨 OM"
+                )
+
+        elif goal == "clearance":
+            answers["nd_zero_only"] = (
+                st.radio(
+                    "想清走哪類來源存貨？",
+                    [
+                        "只清「無銷量」ND 死貨，RF 店只收不出（較安全）",
+                        "全部 ND（連有銷量）＋ 過剩 RF 一齊出",
+                    ],
+                    key="guide_d_scope",
+                )
+                == "只清「無銷量」ND 死貨，RF 店只收不出（較安全）"
+            )
+
+        elif goal == "target":
+            answers["also_zero"] = (
+                st.radio(
+                    "非 Target 店舖需要順便補 0 嗎？",
+                    ["不需要（只集中補 Target 店）", "需要（補完 Target 後順便幫其他店補 0）"],
+                    key="guide_f_also_zero",
+                )
+                == "需要（補完 Target 後順便幫其他店補 0）"
+            )
+            if not answers["also_zero"]:
+                prot_label = st.radio(
+                    "對 RF 來源店的保護程度",
+                    [
+                        "最強保護：留 ≥2 件 ＋ 最多抽 75% ＋ 庫存<3不出（新店開業首選）",
+                        "中度保護：RF 保留 2 件，高庫存優先出貨",
+                        "不設保留：全力追高 Target 達成率",
+                    ],
+                    key="guide_f_protection",
+                )
+                if prot_label.startswith("最強"):
+                    answers["rf_protection"] = "nst"
+                elif prot_label.startswith("中度"):
+                    answers["rf_protection"] = "f3"
+                else:
+                    answers["rf_protection"] = "f2"
+
+        elif goal == "forced":
+            answers["cross_om"] = (
+                st.radio(
+                    "強制轉出的貨品可否跨 OM 消化？",
+                    ["僅同 OM 消化", "同 OM 優先，不足時跨 OM"],
+                    horizontal=True,
+                    key="guide_e_cross_om",
+                )
+                == "同 OM 優先，不足時跨 OM"
+            )
+            if not answers["cross_om"]:
+                answers["prefer_type"] = st.checkbox(
+                    "優先分給遊客鋪（Type=T）及混合店（Type=M）（需有 Type 欄）",
+                    value=False,
+                    key="guide_e_prefer_type",
+                )
+
+        elif goal == "nd_mutual":
+            scope_label = st.radio(
+                "ND 互轉的補貨目標",
+                [
+                    "只救零庫存 ND 店（並保護來源留 3 件）",
+                    "按 2 倍銷量互相補貨（並兼顧 RF 緊急缺貨）",
+                ],
+                key="guide_nd_scope",
+            )
+            if scope_label.startswith("只救"):
+                answers["nd_scope"] = "zero_only"
+                answers["sales_only"] = (
+                    st.radio(
+                        "沒有銷售記錄的零庫存 ND 店要補嗎？",
+                        ["不補（只補有銷量 ND；無銷量來源可全數清出）", "都要補（所有來源一律留 3 件）"],
+                        key="guide_nd_sales_only",
+                    )
+                    == "不補（只補有銷量 ND；無銷量來源可全數清出）"
+                )
+            else:
+                answers["nd_scope"] = "by_sales"
+                answers["cross_om"] = (
+                    st.radio(
+                        "是否允許跨 OM 互轉？",
+                        ["僅同 OM", "允許跨 OM"],
+                        horizontal=True,
+                        key="guide_nd_cross_om",
+                    )
+                    == "允許跨 OM"
+                )
+
+        elif goal == "sku_cap":
+            answers["direct_d001"] = (
+                st.radio(
+                    "超出上限的存貨要怎樣處理？",
+                    [
+                        "先在店舖之間互相補貨，配不完才處理剩餘",
+                        "不做任何店舖配對，全部直接退回中央倉 D001",
+                    ],
+                    key="guide_sku_direct",
+                )
+                == "不做任何店舖配對，全部直接退回中央倉 D001"
+            )
+            if not answers["direct_d001"]:
+                answers["cross_om"] = (
+                    st.radio(
+                        "店與店配對範圍",
+                        ["僅同 OM（可選剩餘退 D001 或不退）", "允許跨 OM（剩餘一律退 D001）"],
+                        key="guide_sku_cross_om",
+                    )
+                    == "允許跨 OM（剩餘一律退 D001）"
+                )
+
+    with col_a:
+        st.markdown("**第 3 步：你的專屬建議**")
+        rec = recommend_mode(goal, answers)
+        _render_recommendation_card(rec)
+
+
+def _render_cross_mode_essentials() -> None:
+    """兩個跨模式必知設定：保底主體（Safety vs Turnday）＋ 關注優先店舖（v2.39.0）。"""
+    st.markdown("### 🧩 選完模式前，還有兩個「全模式通用」開關")
+    c1, c2 = st.columns(2, gap="medium")
+    with c1:
+        st.markdown(
+            """
+            <div style="background:#FFFFFF;border:1px solid #E2E8F0;border-left:4px solid #0F766E;border-radius:12px;padding:16px 18px;height:100%;">
+                <div style="font-weight:800;font-size:15px;color:#0F172A;margin-bottom:6px;">🛡️ 步驟 1 保底主體：Safety Stock 定 Turnday？</div>
+                <ul style="margin:0;padding-left:18px;font-size:13.5px;color:#334155;line-height:1.7;">
+                    <li><strong>Safety Stock（預設）</strong>：沿用 Excel 內的固定安全庫存，適合沿用現行標準。</li>
+                    <li><strong>Turnday（日均銷量 × N 日）</strong>：高銷量店自動提高保底防斷貨、低銷量店降保底釋放存貨、<strong>零銷量店保底歸 0（可全數清出）</strong>。</li>
+                    <li><strong>日數參考</strong>：日常補貨 <code>7–14 日</code>；季節品或長補貨期 <code>21–30 日</code>。緊記核對主頁的 <strong>MTD 數據日期</strong>。</li>
+                </ul>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+    with c2:
+        st.markdown(
+            """
+            <div style="background:#FFFFFF;border:1px solid #E2E8F0;border-left:4px solid #D97706;border-radius:12px;padding:16px 18px;height:100%;">
+                <div style="font-weight:800;font-size:15px;color:#0F172A;margin-bottom:6px;">⭐ 關注優先店舖（Priority Sites · v2.39.0）</div>
+                <ul style="margin:0;padding-left:18px;font-size:13.5px;color:#334155;line-height:1.7;">
+                    <li><strong>不用為咗保護個別重點店而轉模式！</strong>任何 30 個模式都可疊加使用。</li>
+                    <li>檔案讀取後，在「🏠 調貨系統」STEP 2 直接輸入或從 Excel 貼上 Site Code。</li>
+                    <li>列入的店舖自動享有：<strong>接收排最優先 ＋ 受保護禁止轉出</strong>（OM 規則維持跟隨所選模式，留空則完全不影響原有行為）。</li>
+                </ul>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+
+def _render_quick_reference() -> None:
+    """10 大常見情境速查表 ＋ 8 大相近模式家族對照。"""
+    st.markdown("### ⚡ 10 大常見情境速查表")
+    st.caption("一眼對照日常營運場景與首選／次選模式。")
+    st.dataframe(
+        pd.DataFrame(QUICK_SCENARIOS),
+        hide_index=True,
+        width="stretch",
+    )
+
+    st.markdown("### 🔍 相近模式點樣揀？（按家族快速比較）")
+    st.caption("只在猶豫「兩個很像的模式有甚麼分別」時展開對應家族查看即可。")
+    for guide in FAMILY_DECISION_GUIDES:
+        with st.expander(str(guide["title"]), expanded=False):
+            st.markdown(f"**一句口訣**：{guide['rule_of_thumb']}")
+            st.dataframe(
+                pd.DataFrame(guide["rows"]),
+                hide_index=True,
+                width="stretch",
+            )
+            if guide.get("note"):
+                st.info(str(guide["note"]))
+
+
+def _render_audit_page() -> None:
     """完整邏輯審查（docs/KiLo_30模式邏輯審查.html）以 iframe 嵌入。"""
     if not _AUDIT_HTML_PATH.exists():
         st.error("找不到 `docs/KiLo_30模式邏輯審查.html`。請先執行 `python audit/build_doc.py` 重建文件。")
@@ -37,15 +433,9 @@ def _render_audit_page():
     if "</head>" in audit_html:
         audit_html = audit_html.replace("</head>", _AUDIT_EMBED_CSS + "</head>", 1)
 
-    st.info(
-        "⭐ **v2.39.0 新增「關注優先店舖（Priority Sites）」跨模式選填功能**："
-        "檔案首次讀取後，可在「🏠 調貨系統」STEP 2 直接輸入或從 Excel 貼上 Site Code；"
-        "列入的店舖於所選模式下享有 **接收排最優先 ＋ 禁止轉出**（OM 規則跟隨所選模式，留空則完全不影響既有 30 模式）。"
-    )
-
     info_col, dl_col = st.columns([3.4, 1])
     with info_col:
-        st.caption("需要目錄跳轉、全螢幕閱讀或列印（A4 橫向）？請下載 HTML。")
+        st.caption("完整 30 模式逐行邏輯審查、可重跑模擬範例與公式附錄。需要目錄跳轉、全螢幕閱讀或列印（A4 橫向）？請下載 HTML。")
     with dl_col:
         st.download_button(
             "⬇️ 下載完整 HTML",
@@ -53,10 +443,24 @@ def _render_audit_page():
             file_name="KiLo_30模式邏輯審查.html",
             mime="text/html",
             help="下載後以瀏覽器開啟，可用目錄跳轉、全螢幕閱讀或列印為 PDF。",
+            width="stretch",
         )
 
     components.html(audit_html, height=1250, scrolling=True)
 
 
 def render_tutorial_page():
-    _render_audit_page()
+    sub_guide, sub_audit = st.tabs([
+        "🧭 幫你選對模式（互動導覽）",
+        "🔬 完整 30 模式邏輯審查（詳解／下載）",
+    ])
+
+    with sub_guide:
+        _render_interactive_advisor()
+        st.markdown("---")
+        _render_cross_mode_essentials()
+        st.markdown("---")
+        _render_quick_reference()
+
+    with sub_audit:
+        _render_audit_page()
