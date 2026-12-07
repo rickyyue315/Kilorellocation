@@ -177,14 +177,14 @@ def _render_recommendation_card(rec: ModeRecommendation) -> None:
     with btn_col:
         if is_already_selected:
             st.button(
-                f"✓ 側邊欄已選用 {rec.primary_code}",
+                f"✓ 已選用 {rec.primary_code}",
                 disabled=True,
                 key=f"guide_applied_{rec.primary_code}",
                 width="stretch",
             )
         else:
             if st.button(
-                f"✅ 一鍵套用「{rec.primary_code}」到側邊欄",
+                f"✅ 一鍵套用「{rec.primary_code}」",
                 type="primary",
                 key=f"guide_apply_{rec.primary_code}",
                 width="stretch",
@@ -192,9 +192,9 @@ def _render_recommendation_card(rec: ModeRecommendation) -> None:
                 _apply_mode_to_sidebar(rec.primary_code)
     with hint_col:
         if is_already_selected:
-            st.caption("已為目前模式，可直接切換到「🏠 調貨系統」上載檔案執行。")
+            st.success(f"已套用 **{rec.primary_code}**！請切回「🏠 開始調貨（4 步完成）」分頁上載／執行即可。")
         else:
-            st.caption("按下後側邊欄會自動切換至此模式，再返「🏠 調貨系統」上載分析即可。")
+            st.caption("按下後會立即套用此模式（左側「目前選擇」會同步亮綠更新），再切回「🏠 開始調貨」即可。")
 
     if rec.watchouts:
         st.markdown("**⚠️ 使用前留意**")

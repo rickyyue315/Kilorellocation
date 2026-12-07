@@ -107,6 +107,15 @@ st.set_page_config(
 
 st.markdown(load_css(), unsafe_allow_html=True)
 
+# 優先套用來自「模式導覽」或「智能體檢」的一鍵切換請求（即使尚未上載檔案亦即時生效）
+_ui_opts_boot = get_ui_options()
+_pending_mode_boot = st.session_state.pop("_pending_transfer_mode", None)
+if _pending_mode_boot and _pending_mode_boot in _ui_opts_boot:
+    st.session_state["transfer_mode"] = _pending_mode_boot
+_pending_notice_boot = st.session_state.pop("_pending_transfer_mode_notice", None)
+if _pending_notice_boot:
+    st.session_state["_last_applied_notice"] = _pending_notice_boot
+
 st.markdown(f"""
 <div class="app-header fade-in">
     <div class="app-header__logo">📦</div>
