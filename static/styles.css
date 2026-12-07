@@ -857,6 +857,42 @@ code, pre, .stCode {
     margin-top: 2px;
 }
 .side-summary strong { color: var(--text-primary); }
+
+/* ── 25c-2. Main-page mode info pill ── */
+.mode-info-pill {
+    background: linear-gradient(135deg, #FFFBEB 0%, #FFFFFF 65%, #F0FDFA 100%);
+    border: 1.5px solid #F59E0B;
+    border-left: 5px solid #D97706;
+    border-radius: var(--radius-md);
+    padding: 10px 14px;
+    margin-top: 4px;
+    box-shadow: var(--shadow-sm);
+}
+.mode-info-pill__title {
+    font-size: 0.92rem;
+    font-weight: 800;
+    color: var(--text-primary);
+    margin-bottom: 3px;
+}
+.mode-info-pill__title span {
+    display: inline-block;
+    background: linear-gradient(135deg, #F59E0B, #D97706);
+    color: #FFFFFF;
+    font-family: 'JetBrains Mono', monospace;
+    padding: 1px 8px;
+    border-radius: 999px;
+    font-size: 0.84rem;
+}
+.mode-info-pill__desc {
+    font-size: 0.82rem;
+    color: var(--text-secondary);
+    line-height: 1.5;
+}
+.mode-info-pill__cols {
+    font-size: 0.76rem;
+    color: var(--text-muted);
+    margin-top: 4px;
+}
 /* 註：側邊欄模式選單改用 st.container(height=...) 原生捲動，不再以 CSS 限定內部 DOM。 */
 
 /* ── 25d. Result toolbar / filter row ── */
