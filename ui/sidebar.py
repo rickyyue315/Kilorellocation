@@ -57,6 +57,7 @@ def _required_columns_hint(mode_code: str) -> str:
 
 def render_sidebar() -> Dict:
     with st.sidebar:
+        _summary_slot = st.empty()
         st.markdown("### 📦 系統資訊")
         st.markdown(f"""
         <div class="surface-card" style="margin-top: -8px;">
@@ -341,11 +342,21 @@ def render_sidebar() -> Dict:
         _floor_label = "Safety Stock" if floor_body == FLOOR_BODY_SAFETY else f"Turnday×{turnday_days}日"
         _mode_def = get_mode_def_by_code(mode_code)
         _mode_short = _mode_def.name if _mode_def else mode_code
-        st.markdown(
-            f'<div class="side-summary"><strong>目前選擇</strong><br>'
-            f'模式：<strong>{mode_code}</strong>（{_mode_short}）<br>'
-            f'保底：{_floor_label}<br>'
-            f'欄位：{_required_columns_hint(mode_code)}</div>',
+        _applied_cls = " side-summary--applied" if _pending_notice else ""
+        _applied_tag = '<span class="side-summary__applied-tag">🧭 已由導覽套用</span>' if _pending_notice else ""
+        _summary_slot.markdown(
+            f'<div class="side-summary{_applied_cls}">'
+            f'<div class="side-summary__header">'
+            f'<span class="side-summary__title">✅ 目前選擇</span>'
+            f'{_applied_tag}'
+            f'</div>'
+            f'<div class="side-summary__mode">'
+            f'<span class="side-summary__mode-pill">{mode_code}</span>'
+            f'<span class="side-summary__mode-name">{_mode_short}</span>'
+            f'</div>'
+            f'<div class="side-summary__row"><strong>保底：</strong>{_floor_label}</div>'
+            f'<div class="side-summary__row"><strong>欄位：</strong>{_required_columns_hint(mode_code)}</div>'
+            f'</div>',
             unsafe_allow_html=True,
         )
 

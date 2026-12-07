@@ -788,12 +788,73 @@ code, pre, .stCode {
     margin: 2px 0 6px 30px;
 }
 .side-summary {
-    background: var(--bg-elevated);
-    border: 1px solid var(--border-default);
-    border-left: 3px solid var(--accent-emerald);
-    border-radius: var(--radius-md);
-    padding: 10px 12px; margin: 10px 0;
-    font-size: 0.78rem; line-height: 1.6; color: var(--text-secondary);
+    background: linear-gradient(135deg, #FFFBEB 0%, #FEF3C7 48%, #ECFDF5 100%);
+    border: 2px solid #F59E0B;
+    border-left: 6px solid #D97706;
+    border-radius: var(--radius-lg);
+    padding: 12px 14px;
+    margin: 0 0 14px 0;
+    font-size: 0.82rem;
+    line-height: 1.55;
+    color: #1E293B;
+    box-shadow: 0 6px 18px rgba(217, 119, 6, 0.18), 0 1px 3px rgba(15, 23, 42, 0.08);
+}
+.side-summary--applied {
+    border-color: #10B981;
+    border-left-color: #059669;
+    background: linear-gradient(135deg, #ECFDF5 0%, #D1FAE5 50%, #FEF3C7 100%);
+    box-shadow: 0 6px 20px rgba(5, 150, 105, 0.24), 0 0 0 2px rgba(16, 185, 129, 0.25);
+}
+.side-summary__header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    margin-bottom: 6px;
+}
+.side-summary__title {
+    font-size: 0.86rem;
+    font-weight: 800;
+    color: #0F172A;
+    letter-spacing: 0.02em;
+}
+.side-summary__applied-tag {
+    display: inline-block;
+    background: linear-gradient(135deg, #059669, #10B981);
+    color: #FFFFFF;
+    font-size: 0.70rem;
+    font-weight: 800;
+    padding: 2px 8px;
+    border-radius: 999px;
+    box-shadow: 0 2px 6px rgba(5, 150, 105, 0.30);
+}
+.side-summary__mode {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 6px;
+}
+.side-summary__mode-pill {
+    display: inline-block;
+    background: linear-gradient(135deg, #F59E0B, #D97706);
+    color: #FFFFFF;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.88rem;
+    font-weight: 800;
+    padding: 2px 10px;
+    border-radius: 999px;
+    box-shadow: 0 2px 6px rgba(217, 119, 6, 0.28);
+}
+.side-summary__mode-name {
+    font-size: 0.84rem;
+    font-weight: 700;
+    color: #0F172A;
+}
+.side-summary__row {
+    color: #334155;
+    font-size: 0.78rem;
+    margin-top: 2px;
 }
 .side-summary strong { color: var(--text-primary); }
 /* 註：側邊欄模式選單改用 st.container(height=...) 原生捲動，不再以 CSS 限定內部 DOM。 */
