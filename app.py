@@ -79,7 +79,12 @@ def _describe_extra_params(config: dict) -> str:
 def _get_current_mode_code_from_state() -> str:
     """從 session_state 取得目前選擇的模式代號（供步驟 2 前的智能體檢使用）。"""
     pending = st.session_state.get("_pending_transfer_mode")
-    raw = pending or st.session_state.get("transfer_mode") or (get_ui_options()[0] if get_ui_options() else "A")
+    raw = (
+        pending
+        or st.session_state.get("_selected_transfer_mode")
+        or st.session_state.get("transfer_mode")
+        or (get_ui_options()[0] if get_ui_options() else "A")
+    )
     text = fix_mojibake_text(str(raw))
     return text.split(":", 1)[0].strip() if ":" in text else text.strip()
 
@@ -109,8 +114,11 @@ st.markdown(load_css(), unsafe_allow_html=True)
 
 # 優先套用來自「模式導覽」或「智能體檢」的一鍵切換請求（即使尚未上載檔案亦即時生效）
 _ui_opts_boot = get_ui_options()
+if "_selected_transfer_mode" not in st.session_state and _ui_opts_boot:
+    st.session_state["_selected_transfer_mode"] = _ui_opts_boot[0]
 _pending_mode_boot = st.session_state.pop("_pending_transfer_mode", None)
 if _pending_mode_boot and _pending_mode_boot in _ui_opts_boot:
+    st.session_state["_selected_transfer_mode"] = _pending_mode_boot
     st.session_state["transfer_mode"] = _pending_mode_boot
 _pending_notice_boot = st.session_state.pop("_pending_transfer_mode_notice", None)
 if _pending_notice_boot:

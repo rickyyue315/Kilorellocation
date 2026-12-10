@@ -105,22 +105,39 @@ def _find_ui_option(mode_code: str, ui_options: List[str]) -> Optional[str]:
     return None
 
 
+def _sync_selected_transfer_mode() -> None:
+    """將下拉選單變更同步至不受 widget 卸載影響的持久鍵。"""
+    val = st.session_state.get("transfer_mode")
+    if val:
+        st.session_state["_selected_transfer_mode"] = val
+
+
 def render_step2_mode_and_config(df: Optional[pd.DataFrame] = None) -> Dict:
     """渲染主頁步驟 2：選模式（含白話註解）、留貨底線（重要設定高亮）、模式關鍵參數與優先店舖。"""
     ui_options = get_ui_options()
 
     pending_mode = st.session_state.pop("_pending_transfer_mode", None)
     if pending_mode and pending_mode in ui_options:
+        st.session_state["_selected_transfer_mode"] = pending_mode
         st.session_state["transfer_mode"] = pending_mode
     pending_notice = st.session_state.pop("_pending_transfer_mode_notice", None)
     if pending_notice:
         st.session_state["_last_applied_notice"] = pending_notice
         st.success(f"🧭 已為您套用模式：**{pending_notice}**")
 
+    # 從持久鍵還原（避免未上載檔案時 selectbox 未渲染導致 Streamlit 清除 widget state）
+    durable_opt = st.session_state.get("_selected_transfer_mode")
+    if durable_opt in ui_options and st.session_state.get("transfer_mode") != durable_opt:
+        if "transfer_mode" not in st.session_state or st.session_state.get("transfer_mode") not in ui_options:
+            st.session_state["transfer_mode"] = durable_opt
+
     if "transfer_mode" not in st.session_state or st.session_state["transfer_mode"] not in ui_options:
-        st.session_state["transfer_mode"] = ui_options[0]
+        fallback = durable_opt if durable_opt in ui_options else ui_options[0]
+        st.session_state["transfer_mode"] = fallback
+        st.session_state["_selected_transfer_mode"] = fallback
 
     current_opt = fix_mojibake_text(str(st.session_state["transfer_mode"]))
+    st.session_state["_selected_transfer_mode"] = current_opt
     current_code = current_opt.split(":", 1)[0].strip() if ":" in current_opt else current_opt.strip()
 
     # ── 1. 常用情境快選 ─────────────────────────────────────────────
@@ -134,6 +151,7 @@ def render_step2_mode_and_config(df: Optional[pd.DataFrame] = None) -> Dict:
             if st.button(label, key=f"quick_mode_{q_code}", type=btn_type, width="stretch", help=q_desc):
                 target_opt = _find_ui_option(q_code, ui_options)
                 if target_opt:
+                    st.session_state["_selected_transfer_mode"] = target_opt
                     st.session_state["transfer_mode"] = target_opt
                     st.rerun()
 
@@ -164,9 +182,11 @@ def render_step2_mode_and_config(df: Optional[pd.DataFrame] = None) -> Dict:
             "② 選擇或搜尋調貨模式（可輸入關鍵字／代號）",
             options=filtered_options,
             key="transfer_mode",
+            on_change=_sync_selected_transfer_mode,
             help="可直接輸入代號（例如 D2、F3、NST）或中文關鍵字搜尋。",
         )
         transfer_mode = fix_mojibake_text(transfer_mode)
+        st.session_state["_selected_transfer_mode"] = transfer_mode
         mode_code = transfer_mode.split(":", 1)[0].strip() if ":" in transfer_mode else transfer_mode.strip()
 
     with info_col:

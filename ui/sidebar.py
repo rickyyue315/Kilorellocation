@@ -39,7 +39,13 @@ def render_sidebar(config: Optional[Dict] = None, uploaded_filename: Optional[st
         turnday_days = config.get("turnday_days") or TURNDAY_DEFAULT_DAYS
     else:
         ui_options = get_ui_options()
-        raw_mode = fix_mojibake_text(str(st.session_state.get("transfer_mode") or (ui_options[0] if ui_options else "A")))
+        raw_mode = fix_mojibake_text(
+            str(
+                st.session_state.get("_selected_transfer_mode")
+                or st.session_state.get("transfer_mode")
+                or (ui_options[0] if ui_options else "A")
+            )
+        )
         mode_code = raw_mode.split(":", 1)[0].strip() if ":" in raw_mode else raw_mode.strip()
         floor_opt = str(st.session_state.get("floor_body_option", "Safety Stock（現行版本）"))
         floor_body = FLOOR_BODY_SAFETY if floor_opt.startswith("Safety") else "turnday"

@@ -146,7 +146,10 @@ def _render_recommendation_card(rec: ModeRecommendation) -> None:
     """顯示互動助手的推薦結果卡片＋一鍵套用按鈕。"""
     mode_def = get_mode_def_by_code(rec.primary_code)
     mode_name = mode_def.name if mode_def else rec.primary_code
-    current_opt = str(st.session_state.get("transfer_mode", ""))
+    current_opt = str(
+        st.session_state.get("_selected_transfer_mode")
+        or st.session_state.get("transfer_mode", "")
+    )
     current_code = current_opt.split(":", 1)[0].strip() if ":" in current_opt else current_opt.strip()
     is_already_selected = (current_code == rec.primary_code)
 
