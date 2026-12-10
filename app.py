@@ -292,21 +292,21 @@ with tab_system:
             st.markdown('<div class="section-title"><span class="section-title__badge">STEP 3</span>🚀 生成與檢視調貨建議</div>', unsafe_allow_html=True)
 
             floor_body_label = (
-                "Safety Stock（現行版本）"
+                "Safety Stock（沿用 Excel 安全庫存）"
                 if floor_body == FLOOR_BODY_SAFETY
-                else f"Turnday（日均銷量×{int(turnday_days)}日，數據日期 {mtd_as_of_date.isoformat()}）"
+                else f"Turnday（按日均銷量 × {int(turnday_days)} 日，數據截止 {mtd_as_of_date.isoformat()}）"
             )
             _extra_params = _describe_extra_params(sidebar_config)
-            _extra_html = f"<br>⚙️ <strong>參數</strong> · {_extra_params}" if _extra_params else ""
+            _extra_html = f"<br>🔧 <strong>關鍵設定</strong> · {_extra_params}" if _extra_params else ""
             _priority_html = (
-                f"<br>⭐ <strong>關注優先</strong> · {len(matched_priority_sites)} 間（{'、'.join(matched_priority_sites[:6])}{'…' if len(matched_priority_sites) > 6 else ''}）"
+                f"<br>⭐ <strong>特別保護店舖</strong> · {len(matched_priority_sites)} 間（{'、'.join(matched_priority_sites[:6])}{'…' if len(matched_priority_sites) > 6 else ''}）"
                 if matched_priority_sites
                 else ""
             )
             st.markdown(f"""
             <div class="current-config-banner">
-                <strong>即將執行模式</strong> · {transfer_mode}<br>
-                <strong>保底主體</strong> · {floor_body_label}{_extra_html}{_priority_html}
+                <strong>✅ 即將執行模式</strong> · {transfer_mode}<br>
+                <strong>⭐ 留貨底線</strong> · {floor_body_label}{_extra_html}{_priority_html}
             </div>
             """, unsafe_allow_html=True)
 

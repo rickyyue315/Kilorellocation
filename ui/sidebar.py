@@ -68,8 +68,8 @@ def render_sidebar(config: Optional[Dict] = None, uploaded_filename: Optional[st
             f'<span class="side-summary__mode-pill">{mode_code}</span>'
             f'<span class="side-summary__mode-name">{mode_short}</span>'
             f'</div>'
-            f'<div class="side-summary__row"><strong>保底：</strong>{floor_label}</div>'
-            f'<div class="side-summary__row"><strong>欄位：</strong>{required_columns_hint(mode_code)}</div>'
+            f'<div class="side-summary__row"><strong>留貨底線：</strong>{floor_label}</div>'
+            f'<div class="side-summary__row"><strong>需要欄位：</strong>{required_columns_hint(mode_code)}</div>'
             f'{file_line}'
             f'</div>',
             unsafe_allow_html=True,

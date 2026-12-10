@@ -893,6 +893,83 @@ code, pre, .stCode {
     color: var(--text-muted);
     margin-top: 4px;
 }
+.mode-plain-box {
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: 1px dashed rgba(217, 119, 6, 0.35);
+    font-size: 0.80rem;
+    line-height: 1.55;
+    color: #1E293B;
+}
+.mode-plain-row {
+    margin-top: 3px;
+}
+.mode-scope-badge {
+    display: inline-block;
+    font-size: 0.72rem;
+    font-weight: 700;
+    padding: 1px 8px;
+    border-radius: 999px;
+    margin-left: 6px;
+    vertical-align: middle;
+}
+.mode-scope-badge--same {
+    background: #E0F2FE;
+    color: #0369A1;
+    border: 1px solid #BAE6FD;
+}
+.mode-scope-badge--cross {
+    background: #FEF3C7;
+    color: #B45309;
+    border: 1px solid #FDE68A;
+}
+
+/* ── 25c-3. Highlighted important setting header badges ── */
+.setting-focus-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 6px;
+    background: linear-gradient(90deg, #FEF3C7 0%, #FFFBEB 100%);
+    border: 1.5px solid #F59E0B;
+    border-left: 5px solid #D97706;
+    border-radius: var(--radius-md);
+    padding: 8px 12px;
+    margin-bottom: 8px;
+}
+.setting-focus-banner--params {
+    background: linear-gradient(90deg, #EFF6FF 0%, #F8FAFC 100%);
+    border-color: #3B82F6;
+    border-left-color: #2563EB;
+}
+.setting-focus-banner__title {
+    font-size: 0.88rem;
+    font-weight: 800;
+    color: #0F172A;
+}
+.setting-focus-banner__tag {
+    font-size: 0.72rem;
+    font-weight: 800;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: #D97706;
+    color: #FFFFFF;
+}
+.setting-focus-banner--params .setting-focus-banner__tag {
+    background: #2563EB;
+}
+.setting-focus-note {
+    background: #F8FAFC;
+    border: 1px solid #E2E8F0;
+    border-radius: var(--radius-sm);
+    padding: 6px 10px;
+    font-size: 0.78rem;
+    color: #334155;
+    line-height: 1.5;
+    margin-top: 4px;
+    margin-bottom: 6px;
+}
 /* 註：側邊欄模式選單改用 st.container(height=...) 原生捲動，不再以 CSS 限定內部 DOM。 */
 
 /* ── 25d. Result toolbar / filter row ── */
