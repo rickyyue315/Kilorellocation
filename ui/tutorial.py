@@ -169,7 +169,7 @@ def _render_recommendation_card(rec: ModeRecommendation) -> None:
             <p style="font-size:14px;color:#334155;margin:0 0 12px;line-height:1.65;">{rec.why_fit}</p>
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;background:#F8FAFC;border:1px solid #E2E8F0;border-radius:10px;padding:12px 14px;font-size:13px;">
                 <div><strong style="color:#0F172A;">🧾 必填 Excel 欄位</strong><br><span style="color:#475569;">{rec.required_columns}</span></div>
-                <div><strong style="color:#0F172A;">⚙️ 建議側邊欄參數</strong><br><span style="color:#475569;">{rec.suggested_params}</span></div>
+                <div><strong style="color:#0F172A;">⚙️ 建議設定參數</strong><br><span style="color:#475569;">{rec.suggested_params}</span></div>
             </div>
         </div>
         """,
@@ -195,17 +195,17 @@ def _render_recommendation_card(rec: ModeRecommendation) -> None:
                 _apply_mode_to_sidebar(rec.primary_code)
     with hint_col:
         if is_already_selected:
-            st.success(f"已套用 **{rec.primary_code}**！請切回「🏠 開始調貨（4 步完成）」分頁上載／執行即可。")
+            st.success(f"已套用 **{rec.primary_code}**！請切換至「🏠 調貨工作台」分頁上載檔案或生成建議。")
         else:
-            st.caption("按下後會立即套用此模式（左側「目前選擇」會同步亮綠更新），再切回「🏠 開始調貨」即可。")
+            st.caption("按下後將立即套用此模式（左側「目前分析狀態」會同步更新），隨後切回「🏠 調貨工作台」即可。")
 
     if rec.watchouts:
-        st.markdown("**⚠️ 使用前留意**")
+        st.markdown("**⚠️ 使用前注意事項**")
         for w in rec.watchouts:
             st.markdown(f"- {w}")
 
     if rec.alternatives:
-        st.markdown("**🔀 幾時改用相近模式？**")
+        st.markdown("**🔀 相近模式轉用建議**")
         alt_cols = st.columns(len(rec.alternatives))
         for idx, (alt_code, reason) in enumerate(rec.alternatives):
             with alt_cols[idx]:
@@ -228,8 +228,8 @@ def _render_recommendation_card(rec: ModeRecommendation) -> None:
 
 def _render_interactive_advisor() -> None:
     """互動式 3 步選模式助手。"""
-    st.markdown("### 🧭 3 步幫你選對模式")
-    st.caption("毋須記熟 30 個代號：先揀今次調貨目的，再答 1–2 條簡單問題，系統即時推薦最適合的模式並可一鍵套用。")
+    st.markdown("### 🧭 3 步協助選定合適模式")
+    st.caption("無需熟記 30 個模式代號：先選擇本次調貨目的，再回答 1 至 2 項簡單問題，系統即會推薦最合適模式並支援一鍵套用。")
 
     goal_labels = {key: label for key, label, _desc in GOALS}
     goal_descs = {key: desc for key, _label, desc in GOALS}
@@ -238,9 +238,9 @@ def _render_interactive_advisor() -> None:
     col_q, col_a = st.columns([1.05, 1.35], gap="large")
 
     with col_q:
-        st.markdown("**第 1 步：今次調貨最主要嘅目的係咩？**")
+        st.markdown("**第 1 步：本次調貨的主要目的是甚麼？**")
         goal = st.radio(
-            "今次調貨目的",
+            "本次調貨目的",
             options=goal_keys,
             format_func=lambda k: goal_labels[k],
             key="guide_goal",
@@ -249,23 +249,23 @@ def _render_interactive_advisor() -> None:
         st.caption(goal_descs[goal])
 
         st.markdown("---")
-        st.markdown("**第 2 步：確認你的營運條件**")
+        st.markdown("**第 2 步：確認營運條件**")
         answers: Dict[str, object] = {}
 
         if goal == "routine":
             intensity_label = st.radio(
                 "調貨力度與店型需求",
                 [
-                    "保守穩陣（RF 最多抽 20%，轉後守住保底）",
-                    "積極騰空庫存（RF 最多抽 50%，無需 Type 欄）",
-                    "按店型優先補遊客鋪 T／混合店 M（Excel 有 Type 欄）",
+                    "保守穩健（RF 最多轉出 20%，轉後守住留貨底線）",
+                    "積極釋放存貨（RF 最多轉出 50%，無需 Type 欄）",
+                    "按店型優先補給遊客區店舖 T／混合型店舖 M（Excel 具 Type 欄）",
                 ],
                 key="guide_routine_intensity",
             )
             if intensity_label.startswith("保守"):
                 answers["intensity"] = "conservative"
                 answers["avoid_one"] = st.checkbox(
-                    "避免來源店轉出後剛好剩 1 件（減少散貨）",
+                    "避免來源店舖轉出後剛好剩餘 1 件（減少單件餘貨）",
                     value=False,
                     key="guide_a_avoid_one",
                 )
@@ -324,14 +324,14 @@ def _render_interactive_advisor() -> None:
         elif goal == "clearance":
             answers["nd_zero_only"] = (
                 st.radio(
-                    "想清走哪類來源存貨？",
+                    "欲清理哪類來源存貨？",
                     [
-                        "只清「無銷量」ND 死貨，RF 店只收不出（較安全）",
-                        "全部 ND（連有銷量）＋ 過剩 RF 一齊出",
+                        "僅清理「無銷量」ND 滯銷存貨，RF 店舖只收不出（較穩妥）",
+                        "全部 ND（含銷售記錄）＋ 過剩 RF 一併調出",
                     ],
                     key="guide_d_scope",
                 )
-                == "只清「無銷量」ND 死貨，RF 店只收不出（較安全）"
+                == "僅清理「無銷量」ND 滯銷存貨，RF 店舖只收不出（較穩妥）"
             )
 
         elif goal == "target":
@@ -431,24 +431,24 @@ def _render_interactive_advisor() -> None:
                 )
 
     with col_a:
-        st.markdown("**第 3 步：你的專屬建議**")
+        st.markdown("**第 3 步：推薦模式及說明**")
         rec = recommend_mode(goal, answers)
         _render_recommendation_card(rec)
 
 
 def _render_cross_mode_essentials() -> None:
-    """兩個跨模式必知設定：保底主體（Safety vs Turnday）＋ 關注優先店舖（v2.39.0）。"""
-    st.markdown("### 🧩 選完模式前，還有兩個「全模式通用」開關")
+    """兩項跨模式通用設定：留貨底線（Safety vs Turnday）及關注優先店舖。"""
+    st.markdown("### 🧩 兩項全模式通用的重要設定")
     c1, c2 = st.columns(2, gap="medium")
     with c1:
         st.markdown(
             """
             <div style="background:#FFFFFF;border:1px solid #E2E8F0;border-left:4px solid #0F766E;border-radius:12px;padding:16px 18px;height:100%;">
-                <div style="font-weight:800;font-size:15px;color:#0F172A;margin-bottom:6px;">🛡️ 步驟 1 保底主體：Safety Stock 定 Turnday？</div>
+                <div style="font-weight:800;font-size:15px;color:#0F172A;margin-bottom:6px;">🛡️ 步驟 2 留貨底線：Safety Stock 抑或 Turnday？</div>
                 <ul style="margin:0;padding-left:18px;font-size:13.5px;color:#334155;line-height:1.7;">
                     <li><strong>Safety Stock（預設）</strong>：沿用 Excel 內的固定安全庫存，適合沿用現行標準。</li>
-                    <li><strong>Turnday（日均銷量 × N 日）</strong>：高銷量店自動提高保底防斷貨、低銷量店降保底釋放存貨、<strong>零銷量店保底歸 0（可全數清出）</strong>。</li>
-                    <li><strong>日數參考</strong>：日常補貨 <code>7–14 日</code>；季節品或長補貨期 <code>21–30 日</code>。緊記核對主頁的 <strong>MTD 數據日期</strong>。</li>
+                    <li><strong>Turnday（日均銷量 × N 日）</strong>：高銷量店舖自動提高底線以防斷貨、低銷量店舖調低底線以釋放存貨、<strong>零銷量店舖底線歸零（可全數清出）</strong>。</li>
+                    <li><strong>日數參考</strong>：日常補貨 <code>7–14 日</code>；季節品或長補貨期 <code>21–30 日</code>。請務必核對主頁的 <strong>MTD 銷量截止日期</strong>。</li>
                 </ul>
             </div>
             """,
@@ -458,11 +458,11 @@ def _render_cross_mode_essentials() -> None:
         st.markdown(
             """
             <div style="background:#FFFFFF;border:1px solid #E2E8F0;border-left:4px solid #D97706;border-radius:12px;padding:16px 18px;height:100%;">
-                <div style="font-weight:800;font-size:15px;color:#0F172A;margin-bottom:6px;">⭐ 關注優先店舖（Priority Sites · v2.39.0）</div>
+                <div style="font-weight:800;font-size:15px;color:#0F172A;margin-bottom:6px;">⭐ 關注優先店舖（Priority Sites）</div>
                 <ul style="margin:0;padding-left:18px;font-size:13.5px;color:#334155;line-height:1.7;">
-                    <li><strong>不用為咗保護個別重點店而轉模式！</strong>任何 30 個模式都可疊加使用。</li>
-                    <li>檔案讀取後，在「🏠 調貨系統」STEP 2 直接輸入或從 Excel 貼上 Site Code。</li>
-                    <li>列入的店舖自動享有：<strong>接收排最優先 ＋ 受保護禁止轉出</strong>（OM 規則維持跟隨所選模式，留空則完全不影響原有行為）。</li>
+                    <li><strong>無需為保護個別重點店舖而轉換模式：</strong>全線 30 個模式均可疊加使用。</li>
+                    <li>上載檔案後，於「🏠 調貨工作台」步驟 2 展開「特別保護／優先補貨店舖」輸入或貼上 Site Code。</li>
+                    <li>列入之店舖自動享有：<strong>接收排最優先 ＋ 受保護禁止轉出</strong>（OM 規則沿用所選模式；留空則不影響原有行為）。</li>
                 </ul>
             </div>
             """,
@@ -472,16 +472,16 @@ def _render_cross_mode_essentials() -> None:
 
 def _render_quick_reference() -> None:
     """10 大常見情境速查表 ＋ 8 大相近模式家族對照。"""
-    st.markdown("### ⚡ 10 大常見情境速查表")
-    st.caption("一眼對照日常營運場景與首選／次選模式。")
+    st.markdown("### ⚡ 10 大常見業務情境速查表")
+    st.caption("快速對照日常營運場景與首選／次選模式。")
     st.dataframe(
         pd.DataFrame(QUICK_SCENARIOS),
         hide_index=True,
         width="stretch",
     )
 
-    st.markdown("### 🔍 相近模式點樣揀？（按家族快速比較）")
-    st.caption("只在猶豫「兩個很像的模式有甚麼分別」時展開對應家族查看即可。")
+    st.markdown("### 🔍 相近模式比較對照（按家族分類）")
+    st.caption("如對相近模式的差異存有疑問，可展開相應家族查看比較表。")
     for guide in FAMILY_DECISION_GUIDES:
         with st.expander(str(guide["title"]), expanded=False):
             st.markdown(f"**一句口訣**：{guide['rule_of_thumb']}")
@@ -524,7 +524,7 @@ def _render_audit_page() -> None:
 
 def render_tutorial_page():
     sub_guide, sub_audit = st.tabs([
-        "🧭 幫你選對模式（互動導覽）",
+        "🧭 互動選模式導覽",
         "🔬 完整 30 模式邏輯審查（詳解／下載）",
     ])
 

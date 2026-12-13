@@ -96,7 +96,7 @@ MODE_DOCS = {
 """,
     "C1": """
 **C1模式(重點補0-只補0/1(或自選數量))**
-- 參照C模式，但**僅處理total_available≤N的店舖**（N可於側邊欄設定）
+- 參照C模式，但**僅處理total_available≤N的店舖**（N可於主頁步驟 2 設定）
 - ND 淨庫存全轉；RF 需淨庫存 > 2，且可轉量 ≥ 2 才參與配對
 - 不回落到一般缺貨補貨（緊急缺貨、潛在缺貨）
 - 轉出門檻：淨庫存必須>2才可轉出
@@ -269,7 +269,7 @@ GENERAL_DOCS = """
 
 **特殊條件:**
 - C/C2模式：當(SaSa Net Stock+Pending Received)≤1時,目標=max(Safety×0.5,3)（不是 MOQ+1）
-- C1模式：僅處理total_available≤N的店舖（N可於側邊欄設定），每店轉出上限可調3~10件，不回落一般缺貨補貨
+- C1模式：僅處理total_available≤N的店舖（N可於主頁步驟 2 設定），每店轉出上限可調3~10件，不回落一般缺貨補貨
 - D/D2模式：避免1件餘貨規則；D 連有銷量 ND 都會全轉，D2 僅無銷量 ND，RF 只收不出
 - E1模式：所有RF店舖可接收,上限為Safety Stock的2倍(僅同OM)
 - E1b模式：所有RF店舖可接收,上限為Safety Stock的2倍(僅同OM，優先Type=T/M)
