@@ -119,6 +119,16 @@ SCENARIOS = {
         row("HC703", "Ivy", net=2, safety=8, lm=5, last2m=5),
         row("KC704", "Katy", net=3, safety=8, lm=6, last2m=6),
     ],
+    # ── BAL 平衡庫存（不看銷量） ───────────────────────────
+    "BAL": [
+        row("HA01", "Ivy", rp="ND", net=6, safety=0, lm=9),
+        row("HB01", "Ivy", net=15, safety=2, lm=12),
+        row("HB03", "Ivy", net=12, safety=2, lm=1),
+        row("HB02", "Ivy", net=10, safety=30, lm=20),
+        row("HC01", "Ivy", net=0, safety=1, lm=0),
+        row("HC02", "Ivy", net=8, safety=6, lm=3),
+        row("HC03", "Ivy", net=9, safety=4, lm=5),
+    ],
 }
 
 # mode code → (scenario key, extra params)
@@ -154,6 +164,7 @@ RUNS = {
     "精簡SKU(限同OM)": [("SKU", {})],
     "精簡SKU(跨OM)": [("SKU", {})],
     "精簡SKU(退D001)": [("SKU", {})],
+    "BAL": [("BAL", {})],
 }
 
 

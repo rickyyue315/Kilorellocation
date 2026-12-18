@@ -1,5 +1,5 @@
 """
-選模式導覽單元測試 — 確保 30 個模式全數可透過互動導覽抵達，且所有推薦代號均有效。
+選模式導覽單元測試 — 確保 31 個模式全數可透過互動導覽抵達，且所有推薦代號均有效。
 """
 
 import itertools
@@ -22,7 +22,7 @@ class TestModeGuide(unittest.TestCase):
         self.valid_codes = {d.code for d in MODE_DEFS}
 
     def test_all_30_modes_are_reachable_from_advisor(self):
-        """枚舉所有互動導覽分支，必須恰好覆蓋全部 30 個模式。"""
+        """枚舉所有互動導覽分支，必須恰好覆蓋全部 31 個模式。"""
         reached = set()
 
         # 1. routine
@@ -71,7 +71,10 @@ class TestModeGuide(unittest.TestCase):
         for cross_om in (False, True):
             reached.add(recommend_mode("sku_cap", {"direct_d001": False, "cross_om": cross_om}).primary_code)
 
-        self.assertEqual(len(self.valid_codes), 30)
+        # 8. balance
+        reached.add(recommend_mode("balance", {}).primary_code)
+
+        self.assertEqual(len(self.valid_codes), 31)
         self.assertEqual(reached, self.valid_codes)
 
     def test_all_recommendations_and_alternatives_are_valid(self):
@@ -100,6 +103,7 @@ class TestModeGuide(unittest.TestCase):
             ("sku_cap", {"direct_d001": True}),
             ("sku_cap", {"direct_d001": False, "cross_om": False}),
             ("sku_cap", {"direct_d001": False, "cross_om": True}),
+            ("balance", {}),
         ]
         for goal, answers in sample_cases:
             rec = recommend_mode(goal, answers)
@@ -113,11 +117,11 @@ class TestModeGuide(unittest.TestCase):
                 self.assertTrue(reason.strip())
 
     def test_quick_scenarios_and_family_guides(self):
-        self.assertEqual(len(GOALS), 7)
+        self.assertEqual(len(GOALS), 8)
         self.assertGreaterEqual(len(QUICK_SCENARIOS), 10)
         for row in QUICK_SCENARIOS:
             self.assertIn(row["首選"], self.valid_codes)
-        self.assertGreaterEqual(len(FAMILY_DECISION_GUIDES), 8)
+        self.assertGreaterEqual(len(FAMILY_DECISION_GUIDES), 9)
 
 
 class TestUploadModeSuggestion(unittest.TestCase):

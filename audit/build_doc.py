@@ -1,5 +1,5 @@
 """
-產生「30 模式邏輯審查」HTML + Markdown。
+產生「31 模式邏輯審查」HTML + Markdown。
 資料來源：audit/mode_spec.py（人工核對）+ audit/scenarios.py（真實執行）
 """
 from __future__ import annotations
@@ -16,11 +16,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import mode_spec as MS  # noqa: E402
 import scenarios as SC  # noqa: E402
 
-VERSION = "v2.39.0"
-TODAY = date(2026, 12, 5).isoformat()
+VERSION = "v2.41.0"
+TODAY = date(2026, 12, 18).isoformat()
 OUT_DIR = Path(__file__).resolve().parents[1] / "docs"
-OUT_HTML = OUT_DIR / "KiLo_30模式邏輯審查.html"
-OUT_MD = OUT_DIR / "KiLo_30模式邏輯審查.md"
+OUT_HTML = OUT_DIR / "KiLo_31模式邏輯審查.html"
+OUT_MD = OUT_DIR / "KiLo_31模式邏輯審查.md"
 
 E = html.escape
 RISK_CLASS = {"低": "r-low", "低中": "r-midlow", "中": "r-mid", "中高": "r-highmid", "高": "r-high"}
@@ -32,6 +32,8 @@ FLOOR_ROWS = [
      "只有接收端的 Safety 觸點切換（例：補 0 目標 max(S×0.5,3) → max(T×0.5,3)）"),
     ("上限語義", "B2 系列 / E1 / 精簡 SKU",
      "接收上限 max(S×2,3) → max(T×2,3)，即 2N 日用量；補 0 目標變成 N/2 日用量"),
+    ("不受影響", "BAL（平衡庫存）",
+     "完全忽視 Safety Stock／Turnday，只按固定存貨上限 N（預設 10 件）配對"),
 ]
 
 
@@ -90,7 +92,7 @@ def svg_decision_tree() -> str:
         ("只補 0 / 極低庫存？", "先救幾乎無貨的店，每店少量補", ["C", "C1", "C2"], "c"),
         ("清 ND 死貨？", "ND 貨清往同 OM 的 RF 缺貨店", ["D", "D2"], "d"),
         ("ND 互相補貨？", "打破「ND 不可接收」，按銷量或補 0 分配", ["ND1", "ND2", "ND3", "ND4"], "nd"),
-        ("常規加減 / 壓存貨？", "按 Safety 加減，或按 Cap 壓存貨", ["A", "A1", "B", "B2 家族", "B3 家族", "精簡 SKU"], "basic"),
+        ("常規加減 / 壓存貨？", "按 Safety 加減、按 Cap 壓存貨，或按固定件數平衡", ["A", "A1", "B", "B2 家族", "B3 家族", "精簡 SKU", "BAL"], "basic"),
     ]
     parts = ['<svg viewBox="0 0 1100 700" role="img" aria-label="模式決策索引">']
     parts.append('<defs><marker id="arrowT" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#cbd5e1"/></marker></defs>')
@@ -114,7 +116,7 @@ def svg_decision_tree() -> str:
         for m in modes:
             w = 24 + len(m) * 7 if not any("\u4e00" <= ch <= "\u9fff" for ch in m) else 30 + len(m) * 7
             if chip_x + w > 1062:
-                chip_x, chip_y = 720, chip_y + 34
+                chip_x, chip_y = 720, chip_y + 28
             parts.append(f'<rect x="{chip_x}" y="{chip_y}" width="{w}" height="28" rx="14" fill="{tint(color, "14")}" stroke="{tint(color, "40")}"/>')
             parts.append(svg_text([m], chip_x + w / 2, chip_y + 19, 12, 0, 700, color, "middle"))
             chip_x += w + 7
@@ -499,6 +501,7 @@ def scenario_table():
         ("整體壓存貨、設上限", "精簡SKU(限同OM)", "跨 OM／不退 D001"),
         ("Type=L 要保留 2 件", "B2L", "B3L（跨 OM）"),
         ("遊客鋪不可出貨", "B2a", "B3a（跨 OM）"),
+        ("D001 缺貨、只看件數平衡（10 件或以上不接收）", "BAL", "C1（只補 0/1 或自訂門檻）"),
     ]
     body = "".join(f"<tr><td>{E(a)}</td><td><b>{E(b)}</b></td><td>{E(c)}</td></tr>" for a, b, c in rows)
     return ("<table class='tbl'><thead><tr><th>營運情境</th><th>首選</th><th>次選 / 注意</th></tr></thead><tbody>"
@@ -552,6 +555,8 @@ def field_matrix():
             note = "同上；Supply source 1/4 不退"
         if code == "D2":
             note = "無銷量 ND 才作來源"
+        if code == "BAL":
+            note = "D001 存貨欄位選填；D001 > 0 時略過 SKU；不看銷量／Safety"
         rows.append(f"<tr><td><b>{E(code)}</b></td><td class='c'>✓</td><td class='c'>{need_type}</td>"
                     f"<td class='c'>{need_target}</td><td class='c'>{need_all}</td><td class='muted'>{E(note)}</td></tr>")
     return ("<table class='tbl'><thead><tr><th>模式</th><th>基本欄位</th><th>Type 值</th><th>Target 值</th>"
@@ -572,6 +577,8 @@ def formula_table():
         ("ND3 / ND4 保留", "ND3：保留 3；ND4：有銷量保留 3、無銷量全轉", "ND3、ND4"),
         ("NST RF 上限", "min(int(淨×75%), 淨−2)；淨 ≥3 才出", "NST"),
         ("精簡 SKU Cap", "max(Safety×2, 過去 2 個月銷量×2)", "精簡 SKU ×3"),
+        ("BAL 存貨上限", "RF 總存貨 < N 才有需求（需求 = N − 總）；> N 轉出 min(總−N, 淨)；預設 N=10", "BAL"),
+        ("BAL D001 條件", "D001 存貨欄位 > 0 → 整個 SKU 略過；≤ 0 或無欄位 → 照常配對", "BAL"),
         ("D2 優化版", "接收 target ×2", "D2"),
         ("Turnday 保底", "ceil(有效銷量 ÷ 覆蓋日數 × N 日)；零銷量 = 0", "Turnday 主體（全模式）"),
         ("覆蓋日數", "上月日數 + MTD 數據日期日號", "Turnday 主體"),
@@ -591,6 +598,7 @@ def params_table():
         ("F / F2 / F3 / NST", "HD 轉出", "不可（預設）/ 可（最後優先）", "只影響 F 系列（NST 另有同名開關）"),
         ("F / F2 / F3 / NST", "優先滿足小型目標", "勾選 / 不勾", "Target 需求由小到大排序"),
         ("NST", "同一 SKU 轉出店數上限", "10 / 20 / 不限", "控制來源分散"),
+        ("BAL", "存貨上限 N", "1–100（預設 10）", "D001 缺貨時只按件數平衡，N 件或以上無需求"),
     ]
     return ("<table class='tbl'><thead><tr><th>模式</th><th>參數</th><th>選項</th><th>作用</th></tr></thead><tbody>"
             + "".join(f"<tr><td>{E(a)}</td><td><b>{E(b)}</b></td><td>{E(c)}</td><td>{E(d)}</td></tr>" for a, b, c, d in rows)
@@ -608,7 +616,7 @@ def glossary():
         ("Cap", "存貨上限", "精簡 SKU 的 max(Safety×2, 2 月銷×2)"),
         ("P1 / P2", "優先級 1 / 2", "配對回合的先後，不是店舖等級"),
         ("Rebalance", "重新平衡", "後處理把 1 件線併入其他線"),
-        ("D001", "中央倉／退回點", "精簡 SKU 的虛擬接收點"),
+        ("D001", "中央倉／退回點", "精簡 SKU 的虛擬接收點；BAL 以 D001 存貨欄位判斷是否缺貨"),
         ("Turnday", "日均銷量 × 日數", "取代 Safety 的保底主體"),
     ]
     return ("<table class='tbl'><thead><tr><th>術語</th><th>英文 / 全稱</th><th>備註</th></tr></thead><tbody>"
@@ -800,7 +808,7 @@ def build_html() -> str:
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>KiLo 30 模式邏輯審查 — {VERSION}</title>
+<title>KiLo 31 模式邏輯審查 — {VERSION}</title>
 <style>{CSS}</style>
 </head>
 <body>
@@ -811,7 +819,7 @@ def build_html() -> str:
   <a href="#floor">2　保底主體與優先店</a>
   <a href="#pipeline">3　全局流程</a>
   <a href="#common">4　共通規則</a>
-  <a href="#index">5　30 模式總表</a>
+  <a href="#index">5　31 模式總表</a>
   <h5>家族</h5>
   {''.join(f'<a href="#fam-{k}">{E(v["title"])}</a>' for k, v in MS.FAMILIES.items())}
   <h5>審查</h5>
@@ -822,12 +830,12 @@ def build_html() -> str:
 </nav>
 <div class="main">
 <header class="hero"><div class="wrap">
-  <div class="kicker">Mode Selection Guide & Logic Audit · 30 Modes</div>
-  <h1>KiLo 調貨系統：選對模式導覽與 30 模式邏輯審查</h1>
+  <div class="kicker">Mode Selection Guide & Logic Audit · 31 Modes</div>
+  <h1>KiLo 調貨系統：選對模式導覽與 31 模式邏輯審查</h1>
   <p class="sub">先用「模式地圖」按今次營運目的快速鎖定模式，再按需查閱保底主體、家族對照、逐個模式的「來源 → 可轉量 → 配對 → 接收 → 後處理」與可重跑模擬範例。香港書面語，關鍵術語保留英文。</p>
   <div class="meta">
     <span>版本 <b>{VERSION}</b></span>
-    <span>模式 <b>30</b>　家族 <b>9</b></span>
+    <span>模式 <b>31</b>　家族 <b>10</b></span>
     <span>保底主體 <b>Safety / Turnday</b></span>
     <span>跨模式功能 <b>關注優先店舖 / I14 自動識別</b></span>
     <span>日期 <b>{TODAY}</b></span>
@@ -838,11 +846,11 @@ def build_html() -> str:
 
 <section id="overview">
 <h2>0　一頁看懂</h2>
-<p class="lede">30 個模式不是 30 套獨立演算法，而是同一個五段式管線上的開關組合。先看管線，再看家族，最後才看單一模式，會比較容易發現「為甚麼這個模式會這樣做」。</p>
+<p class="lede">31 個模式不是 31 套獨立演算法，而是同一個五段式管線上的開關組合。先看管線，再看家族，最後才看單一模式，會比較容易發現「為甚麼這個模式會這樣做」。</p>
 <div class="pipeline-wrap">{svg_pipeline()}</div>
 <div class="grid3">
-  <div class="mini"><b>① 先問目的選模式</b><p style="margin:6px 0 0;font-size:12.8px;">直接看 <a href="#map">第 1 節模式地圖</a>，6 個分支＋10 大情境速查，30 秒鎖定 1–2 個候選模式。</p></div>
-  <div class="mini"><b>② 兩個保底主體</b><p style="margin:6px 0 0;font-size:12.8px;">Safety Stock（固定）或 Turnday（日均銷量 × N 日）。切換主體只換保底數值，其餘 30 模式邏輯不變（<a href="#floor">第 2 節圖解</a>）。</p></div>
+  <div class="mini"><b>① 先問目的選模式</b><p style="margin:6px 0 0;font-size:12.8px;">直接看 <a href="#map">第 1 節模式地圖</a>，6 個分支＋11 大情境速查，30 秒鎖定 1–2 個候選模式。</p></div>
+  <div class="mini"><b>② 兩個保底主體</b><p style="margin:6px 0 0;font-size:12.8px;">Safety Stock（固定）或 Turnday（日均銷量 × N 日）。切換主體只換保底數值，其餘 31 模式邏輯不變（<a href="#floor">第 2 節圖解</a>）。</p></div>
   <div class="mini"><b>③ 全模式可疊加「關注優先店舖」</b><p style="margin:6px 0 0;font-size:12.8px;">v2.39.0 新增：上載後輸入 Site Code，列入店舖在任何模式下均享有「接收排最優先 ＋ 禁止轉出」。</p></div>
 </div>
 <div class="box accent">
@@ -851,7 +859,7 @@ def build_html() -> str:
 </div>
 <div class="box">
   <h4>核對方法與可信度</h4>
-  <p style="margin:0 0 8px;font-size:13.2px;">本文件的規則由 <code>models/mode_registry.py</code>、<code>business_logic.py</code>、<code>strategies/*.py</code>、<code>services/*.py</code> 逐行核對；每個模式的示例數字均由 <code>audit/scenarios.py</code> 以真實 <code>TransferLogic</code> 執行後寫入，30 個模式共 35 次執行，品質檢查全部通過（<code>QC: True</code>）。</p>
+  <p style="margin:0 0 8px;font-size:13.2px;">本文件的規則由 <code>models/mode_registry.py</code>、<code>business_logic.py</code>、<code>strategies/*.py</code>、<code>services/*.py</code> 逐行核對；每個模式的示例數字均由 <code>audit/scenarios.py</code> 以真實 <code>TransferLogic</code> 執行後寫入，31 個模式共 36 次執行，品質檢查全部通過（<code>QC: True</code>）。</p>
   <p style="margin:0 0 6px;font-size:12.4px;color:#64748b;">另外就多個高風險邊界做定向測試：A 單件上調、B2 的 P3／P4 接收、C1 門檻與強制 2 件、D 的 1 件線、F 的 ND Target、F2 的全域 Target 保護、ALL=0、ND 1 件退 D001；結果與文中描述一致。</p>
   <p style="margin:0;font-size:12.4px;color:#64748b;">注意：示例使用虛構店舖（HC／HA／HT／HM／HL／HD／KD／KC 開頭）與單一 Article，數字只為展示規則，不代表真實營運結果。</p>
 </div>
@@ -874,28 +882,29 @@ def build_html() -> str:
   <span><i class="dot" style="background:#0891b2"></i>ND 互轉</span>
   <span><i class="dot" style="background:#2563eb"></i>A／B 基礎</span>
   <span><i class="dot" style="background:#475569"></i>精簡 SKU</span>
+  <span><i class="dot" style="background:#4d7c0f"></i>BAL 平衡庫存</span>
 </div>
 </section>
 
 <section id="floor">
 <h2>2　保底主體（Safety / Turnday）與關注優先店舖</h2>
-<p class="lede">30 個模式共用同一個「保底」概念：低於保底要補，高於保底才可以轉出。分別只在這個數字從哪來 —— <b>Safety Stock</b> 是上載檔的固定值；<b>Turnday</b> 是按日均銷量算出的浮動值。切換主體只換數字，不換任何配對邏輯。</p>
+<p class="lede">31 個模式共用同一個「保底」概念：低於保底要補，高於保底才可以轉出。分別只在這個數字從哪來 —— <b>Safety Stock</b> 是上載檔的固定值；<b>Turnday</b> 是按日均銷量算出的浮動值。切換主體只換數字，不換任何配對邏輯。</p>
 <div class="box accent">
   <h4>⭐ 跨模式選填功能：關注優先店舖（Priority Sites · v2.39.0）</h4>
-  <p style="margin:0;font-size:13.3px;">毋須為了保護個別重點店而更換模式。檔案首次讀取後，可在「🏠 調貨系統」STEP 2 直接輸入或從 Excel 貼上 Site Code；列入的店舖於所選模式下享有 <b>接收排最優先 ＋ 禁止轉出</b>（OM 規則跟隨所選模式，留空則完全不影響既有 30 模式）。另系統已支援 <b>I14 報表自動識別</b>與尾部 Total／Applied filters 註腳自動剔除。</p>
+  <p style="margin:0;font-size:13.3px;">毋須為了保護個別重點店而更換模式。檔案首次讀取後，可在「🏠 調貨系統」STEP 2 直接輸入或從 Excel 貼上 Site Code；列入的店舖於所選模式下享有 <b>接收排最優先 ＋ 禁止轉出</b>（OM 規則跟隨所選模式，留空則完全不影響既有 31 模式）。另系統已支援 <b>I14 報表自動識別</b>與尾部 Total／Applied filters 註腳自動剔除。</p>
 </div>
 <div class="chips">
   <span class="chip chip-label">套用位置</span>
   <span class="chip">前處理之後</span>
   <span class="chip">分組／配對之前</span>
   <span class="chip">只改 Safety Stock 欄</span>
-  <span class="chip">30 個模式共用</span>
+  <span class="chip">31 個模式共用</span>
 </div>
 <div class="box">
   <h4>圖 1　Turnday 三步計算（數據日期 2026-08-15 為例）</h4>
   <div class="pipeline-wrap" style="margin:12px 0 10px;">{svg_turnday_flow()}</div>
   <div class="calc"><b>通式</b>覆蓋日數 = 上月日數 ＋ MTD 數據日期日號　｜　日均銷量 = Effective Sold ÷ 覆蓋日數　｜　保底 = ceil(日均銷量 × N)</div>
-  <p class="note" style="margin:10px 0 0;">三步只做一次，結果直接寫入 <code>Safety Stock</code> 欄；原值備份到 <code>Original Safety Stock</code>，另加 <code>Daily Sold Rate</code> 供核對。之後 30 個模式照常運行，配對規則完全不變。</p>
+  <p class="note" style="margin:10px 0 0;">三步只做一次，結果直接寫入 <code>Safety Stock</code> 欄；原值備份到 <code>Original Safety Stock</code>，另加 <code>Daily Sold Rate</code> 供核對。之後 31 個模式照常運行，配對規則完全不變。</p>
 </div>
 <div class="box">
   <h4>圖 2　同一間店，兩種保底（N = 14 日）</h4>
@@ -989,7 +998,7 @@ def build_html() -> str:
 </section>
 
 <section id="index">
-<h2>5　30 模式總表</h2>
+<h2>5　31 模式總表</h2>
 <p>按家族排列；點擊模式代號可跳到該卡片。模式名稱按閱讀需要加上空格與全形括號，程式與側邊欄以 code（A、B2、ND3…）為準。風險等級是「對營運的潛在影響」，不是系統穩定性。</p>
 {summary_table()}
 </section>
@@ -1023,7 +1032,7 @@ def build_html() -> str:
 <h3 style="margin-top:28px;">7.4　名詞對照</h3>
 {glossary()}
 <div class="footer">
-  <p>KiLo 庫存調貨建議系統 · 30 模式邏輯審查 · {VERSION} · 產生日期 {TODAY}</p>
+  <p>KiLo 庫存調貨建議系統 · 31 模式邏輯審查 · {VERSION} · 產生日期 {TODAY}</p>
   <p>規則來源：<code>business_logic.py</code>、<code>models/mode_registry.py</code>、<code>strategies/</code>、<code>services/</code>。示例重跑：<code>python audit/scenarios.py</code>；文件重建：<code>python audit/build_doc.py</code>。</p>
 </div>
 </section>
@@ -1044,9 +1053,9 @@ def md_table(headers, rows):
 
 def build_md() -> str:
     lines = [
-        f"# KiLo 調貨系統：30 模式邏輯審查（{VERSION}）",
+        f"# KiLo 調貨系統：31 模式邏輯審查（{VERSION}）",
         "",
-        f"> 產生日期：{TODAY}　｜　核對方式：程式碼逐行 + 實際執行模擬　｜　30 模式 / 9 家族 / 2 保底主體",
+        f"> 產生日期：{TODAY}　｜　核對方式：程式碼逐行 + 實際執行模擬　｜　31 模式 / 10 家族 / 2 保底主體",
         "",
         "## 0　一頁看懂",
         "",
@@ -1056,7 +1065,7 @@ def build_md() -> str:
         "",
         "## 1　保底主體：Safety vs Turnday",
         "",
-        "30 個模式共用同一個保底概念：Safety 是上載檔固定值，Turnday 是按日均銷量算出的浮動值。切換主體只改 `Safety Stock` 欄（原值備份至 `Original Safety Stock`，另加 `Daily Sold Rate`），配對邏輯不變。",
+        "31 個模式共用同一個保底概念：Safety 是上載檔固定值，Turnday 是按日均銷量算出的浮動值。切換主體只改 `Safety Stock` 欄（原值備份至 `Original Safety Stock`，另加 `Daily Sold Rate`），配對邏輯不變。",
         "",
         "**Turnday 三步（數據日期 2026-08-15、N = 14 為例）**",
         "",
@@ -1150,9 +1159,9 @@ def build_md() -> str:
                   ["Safety Stock", "安全庫存", "Turnday 下會被換算"],
                   ["Pending Received", "在途未收", "計入總庫存但不可轉出"],
                   ["Target", "指定接收量", "F 系列是追加量"],
-                  ["Cap", "存貨上限", "精簡 SKU 的 max(Safety×2, 2 月銷×2)"],
+                  ["Cap", "存貨上限", "精簡 SKU 的 max(Safety×2, 2 月銷×2)；BAL 為固定 N（預設 10）"],
                   ["P1 / P2", "優先級", "配對回合先後"],
-                  ["D001", "中央倉／退回點", "精簡 SKU 的虛擬接收點"],
+                  ["D001", "中央倉／退回點", "精簡 SKU 的虛擬接收點；BAL 以 D001 存貨欄位判斷缺貨"],
               ]), "",
               f"> 本文件由 `audit/build_doc.py` 產生；示例可用 `python audit/scenarios.py` 重跑。"]
     return "\n".join(lines)

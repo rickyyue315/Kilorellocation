@@ -13,11 +13,11 @@ from ui.mode_docs import MODE_DOCS, GENERAL_DOCS
 
 class TestUiOptions(unittest.TestCase):
     def test_ui_options_cover_all_modes_exactly_once(self):
-        """get_ui_options() 應恰好覆蓋全部 30 個模式，且無重複。"""
+        """get_ui_options() 應恰好覆蓋全部 31 個模式，且無重複。"""
         all_codes = [d.code for d in MODE_DEFS]
         option_codes = [o.split(":", 1)[0].strip() for o in get_ui_options()]
 
-        self.assertEqual(len(all_codes), 30)
+        self.assertEqual(len(all_codes), 31)
         self.assertEqual(sorted(option_codes), sorted(all_codes))
         self.assertEqual(len(option_codes), len(set(option_codes)), "選項不可重複")
 

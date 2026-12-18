@@ -52,7 +52,7 @@ Draw one logic image that lets users compare all current transfer modes and unde
    - Strategy B (Merge): if no donor ≥3, merge the 1-piece into the highest-sales destination in the group (measured by Last Month Sold Qty + MTD Sold Qty), then remove the 1-piece record.
    - Exception: if the source store has only 1 transferable piece for that SKU in total, the single-piece line is preserved.
    - **Cap guard (v2.36.0)**: post-processing "+1" boosts (A1/ND4 avoid-1-remainder) must not push a source's cumulative outgoing above its transferable qty (stock minus safety, policy cap included). The largest boost that fits is applied; a boost that would exceed the cap is skipped. Violations would otherwise lower the store below its safety stock without any report/QC warning.
-8. **Floor body (v2.32.0, applies to ALL 30 modes)**: the system has two interchangeable floor bodies, orthogonal to mode selection (2 bodies x 30 modes):
+8. **Floor body (v2.32.0, applies to ALL 31 modes)**: the system has two interchangeable floor bodies, orthogonal to mode selection (2 bodies x 31 modes):
    - Safety body (default): floor = uploaded Safety Stock. Behavior identical to v2.31.
    - Turnday body: floor = ceil(Daily Sold Rate x N days). Every Safety Stock touchpoint switches basis automatically: source floor (Total Available - S -> Total Available - T), source eligibility (Total Available > S -> > T), Emergency/Potential target (S -> T), Priority Zero target (max(S*0.5, 3) -> max(T*0.5, 3)), receive caps (max(S*2, 3) -> max(T*2, 3)), simplified-SKU cap (max(S*2, last-2-month sales*2) -> max(T*2, ...)).
    - Fixed keep-stock floors NOT affected by body: C1 (net stock > 2), F3 (keep 2), NST (keep >= 2 + 75% cap), ND3/ND4 (keep 3).
@@ -60,7 +60,7 @@ Draw one logic image that lets users compare all current transfer modes and unde
    - **Source protection (all modes)**: priority sites are excluded from `sources` before matching (including E2 Phase 3 C-fallback and Simplified SKU D001 returns).
    - **Destination boost**: priority sites are matched ahead of all non-priority destinations at every source tier (general/B-special/C2/D2 promote them to priority 0; E1/E1b/E2/ND1-ND4/Simplified SKU place them first in list order; F/F2/F3/NST prioritize them within each tier and gap-fill). Single-piece post-processing will not merge a priority site's 1-piece transfer into a non-priority site.
    - **OM rules unchanged**: follows the selected mode's existing same-OM or cross-OM (HD/Windy) constraints.
-   - **Zero impact when empty**: leaving the input blank preserves 100% of existing 30-mode behavior.
+   - **Zero impact when empty**: leaving the input blank preserves 100% of existing 31-mode behavior.
 
 ## Destination types (labels used in output)
 - Emergency Replenishment: SaSa Net Stock = 0 and Effective Sold Qty > 0
@@ -76,6 +76,7 @@ Draw one logic image that lets users compare all current transfer modes and unde
 - ND Potential Replenishment (ND1/ND2 mode)
 - ND3 Zero-Fill Reception (ND3 mode)
 - 精簡SKU接收: RF stores, cap = Max(Safety×2, Last2Month×2)
+- 平衡庫存接收: RF stores with Total Available < N (default 10), needed = N - Total Available; sales and Safety ignored
 - 退回D001: leftover surplus return
 
 ## Source types (labels used in output)
@@ -90,11 +91,12 @@ Draw one logic image that lets users compare all current transfer modes and unde
 - ND Smart Transfer (ND1/ND2 mode)
 - ND3 Smart Transfer (Retain 3) (ND3 mode)
 - 精簡SKU ND轉出 / 精簡SKU RF轉出 (Simplified SKU modes)
+- 平衡庫存RF轉出: RF stores with Total Available > N, transferable = min(Total - N, Net Stock) (BAL mode)
 - 精簡SKU(退D001) 退回D001 (Simplified SKU Return to D001 mode)
 
 ---
 
-# Mode Overview (30 Modes: A, A1, B, B2, B2a, B2L, B2La, B3, B3a, B3L, B3La, C, C1, C2, D, D2, E1, E1b, E2, F, F2, F3, NST, ND1, ND2, ND3, ND4, 精簡SKU(限同OM), 精簡SKU(跨OM), 精簡SKU(退D001))
+# Mode Overview (31 Modes: A, A1, B, B2, B2a, B2L, B2La, B3, B3a, B3L, B3La, C, C1, C2, D, D2, E1, E1b, E2, F, F2, F3, NST, BAL, ND1, ND2, ND3, ND4, 精簡SKU(限同OM), 精簡SKU(跨OM), 精簡SKU(退D001))
 
 ## Mode A: Conservative
 - Source rules: RF Surplus Transfer, **plus ND stores (full net stock, no percentage cap)**
@@ -427,7 +429,7 @@ Draw one logic image that lets users compare all current transfer modes and unde
 - RF highest sales protected
 - No dual role source/destination
 - Priority matching order list
-- Post-processing: eliminate single-piece (qty=1) transfer lines in all modes **except D/D2**; size-increasing boosts (A1/ND4 avoid-1-remainder) are capped by the source transferable qty (v2.36.0)
+- Post-processing: eliminate single-piece (qty=1) transfer lines in all modes **except D/D2 and BAL**; size-increasing boosts (A1/ND4 avoid-1-remainder) are capped by the source transferable qty (v2.36.0)
 - Special rules: 
   - B2/B2a/B2L/B2La/B3/B3a/B3L/B3La Type=L exception (full transfer or retain 2)
   - B2a/B2La/B3a/B3La Type=T no-source restriction
@@ -446,6 +448,7 @@ Draw one logic image that lets users compare all current transfer modes and unde
    - 精簡SKU(限同OM) surplus beyond Cap + optional D001 fallback (default on)
    - 精簡SKU(跨OM) cross-OM + HD/Windy + D001 fallback
    - 精簡SKU(退D001) all surplus directly returns to D001, no RF receive pairing
+   - BAL stock-level balancing (sales-agnostic): D001 OOS gate, fixed cap N (default 10), ND cannot receive/full transfer, same OM, 1-piece transfers retained
 
 ## Mode 精簡SKU(退D001): Simplified SKU - Return All to D001
 - source_method: `_sources_simplified_sku` (reuse existing)
@@ -464,3 +467,28 @@ Draw one logic image that lets users compare all current transfer modes and unde
 - Dest labels: 退回D001
 - Report includes additional "D001 Receive Qty" column (only this mode)
 - Goal: SKU rationalization with all surplus returned to warehouse D001
+
+
+## Mode BAL: Stock-Level Balancing (Sales-Agnostic)
+- source_method: `_sources_balance_mode`; strategy: `balance_mode` (custom matcher)
+- Version: v2.41.0
+- Purpose: when D001 (central warehouse) is out of stock, balance store stock to a fixed unit cap, ignoring sales and Safety Stock.
+- D001 gate: read `D001 Net Stock Qty (CM)` (preferred) or `D001 Stock Qty (CM)`:
+  - SKU-level: if D001 stock > 0, skip the whole SKU (no recommendations).
+  - If column missing / all empty: treat as D001 OOS and run normally.
+- Cap parameter: `balance_limit` (1–100, default 10, UI in step 2).
+- Source rules:
+  1. ND (normal restriction): Net Stock > 0 → full Net Stock transfer, priority 1, Source Type `ND轉出`.
+  2. RF: Total Available (Net + Pending) > N → transferable = min(Total - N, Net Stock), priority 2, Source Type `平衡庫存RF轉出`.
+     - No highest-sales protection (sales ignored).
+     - Total = N → neither source nor destination.
+- Destination rules:
+  - RF only; Total Available < N → needed = N - Total Available, priority 1, Destination Type `平衡庫存接收`.
+  - Stores with Total ≥ N (including 10+ high-sales stores) have NO demand.
+  - Sales and Safety ignored entirely (zero-sales stores below N still have demand).
+  - Sorted by Total Available ascending (lowest first).
+- Matching: same OM only; ND cannot receive; no dual role; destinations loop lowest stock first, sources ND (priority 1) then RF excess (priority 2, highest excess first); transfer = min(source remaining, dest needed); allow qty 1.
+- Post-processing: excluded from single-piece optimization (1-piece transfers kept so a 9-unit store can receive 1 to reach 10).
+- Labels: Source `ND轉出` / `平衡庫存RF轉出`; Destination `平衡庫存接收`.
+- Notes: source carries balance_limit; destination note shows `平衡上限N,已收X`.
+- Quality checks: standard checks apply (cumulative transfer ≤ original stock / transferable; ND never receives; no dual role).

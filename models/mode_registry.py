@@ -166,6 +166,15 @@ MODE_DEFS: List[ModeDef] = [
             strategy_key='nst_mode',
             source_method='_sources_f_mode', dest_method='_dests_f_mode',
             extra_ui_options=frozenset({'f2_hd_transfer', 'f_fulfill_small_first', 'nst_shop_limit'})),
+    ModeDef("BAL", "平衡庫存(不看銷量)",
+            "只看存貨件數：D001 缺貨時，總存貨低於上限（預設 10 件）的 RF 店舖才有需求；總存貨達上限或以上即使高銷量亦無需求，超額存貨可轉出，ND 不可接收",
+            attr_name="mode_bal",
+            families=frozenset({'balance'}),
+            source_filter=True,
+            strategy_key='balance_mode',
+            source_method='_sources_balance_mode',
+            dest_method='_dests_balance_mode',
+            extra_ui_options=frozenset({'balance_limit'})),
 ]
 
 

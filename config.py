@@ -4,7 +4,7 @@
 
 import os
 
-VERSION = "v2.40.0"
+VERSION = "v2.41.0"
 
 # ── 執行環境偵測（Streamlit Community Cloud / 其他雲端容器 / 本機）──────
 
@@ -129,6 +129,9 @@ SIMPLIFIED_SKU_RECEIVE_MULTIPLIER = 2
 ND_RECEIVE_MULTIPLIER = 2
 
 ND3_KEEP_STOCK = 3
+
+# BAL 平衡庫存（不看銷量）：存貨上限預設 10 件（現貨＋在途少於此數才有需求）
+BALANCE_LIMIT_DEFAULT = 10
 
 D2_MAX_RECEIVE_SITES_PER_SOURCE = 2
 D2_NEEDED_QTY_MULTIPLIER = 2

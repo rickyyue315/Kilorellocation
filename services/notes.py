@@ -67,6 +67,11 @@ def _note_source_analysis(source, dest, mode, transfer_qty, mode_info):
     if src_type == '精簡SKU RF轉出':
         last_2m = source.get('last_2_month_sold_qty', 0)
         return f"剩{remaining}件(SKU-RF,超Cap,近2月銷{last_2m})"
+    if src_type == '平衡庫存RF轉出':
+        cap = source.get('balance_limit')
+        if cap:
+            return f"剩{remaining}件(平衡上限{cap})"
+        return f"剩{remaining}件(平衡庫存超額轉出)"
     return ""
 
 
@@ -113,6 +118,9 @@ def _note_dest_analysis(dest, current_received_qty, transfer_qty):
     if dest_type == '精簡SKU接收':
         target_qty = dest.get('target_qty', 0)
         return f"Cap=Max(S×2,銷×2)={target_qty},已收{cumulative}"
+    if dest_type == '平衡庫存接收':
+        target_qty = dest.get('target_qty', 0)
+        return f"平衡上限{target_qty},已收{cumulative}"
     return ""
 
 

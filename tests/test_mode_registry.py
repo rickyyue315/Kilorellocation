@@ -30,7 +30,7 @@ class TestModeDef:
 
 class TestModeDefsList:
     def test_count(self):
-        assert len(MODE_DEFS) == 30
+        assert len(MODE_DEFS) == 31
 
     def test_unique_codes(self):
         codes = [d.code for d in MODE_DEFS]
@@ -47,7 +47,7 @@ class TestModeDefsList:
 
 class TestRegistry:
     def test_registry_keyed_by_name(self):
-        assert len(REGISTRY) == 30
+        assert len(REGISTRY) == 31
         assert "保守轉貨" in REGISTRY
         assert "精簡SKU(跨OM)" in REGISTRY
 
@@ -74,7 +74,7 @@ class TestRegistry:
 class TestDerivedQueries:
     def test_get_all_mode_names(self):
         names = get_all_mode_names()
-        assert len(names) == 30
+        assert len(names) == 31
         assert "保守轉貨" in names
         assert "精簡SKU(限同OM)" in names
 
@@ -94,10 +94,12 @@ class TestDerivedQueries:
         assert len(families['nd_transfer']) == 4
         assert 'simplified_sku' in families
         assert len(families['simplified_sku']) == 3
+        assert 'balance' in families
+        assert len(families['balance']) == 1
 
     def test_get_ui_options(self):
         opts = get_ui_options()
-        assert len(opts) == 30
+        assert len(opts) == 31
         assert opts[0] == "A: 保守轉貨"
 
     def test_get_receive_limit_codes(self):
@@ -133,7 +135,7 @@ class TestDerivedQueries:
         assert "保守轉貨" not in names
         assert "強制轉出" in names
         assert "精簡SKU(限同OM)" in names
-        assert len(names) == 23
+        assert len(names) == 24
 
     def test_get_codes_needing_column(self):
         e_modes = get_codes_needing_column('ALL')
@@ -143,7 +145,7 @@ class TestDerivedQueries:
 
 class TestBackwardCompatModePy:
     def test_mode_name_map_count(self):
-        assert len(MODE_NAME_MAP) == 30
+        assert len(MODE_NAME_MAP) == 31
 
     def test_mode_name_map_a(self):
         assert MODE_NAME_MAP["A"] == "保守轉貨"
@@ -152,7 +154,7 @@ class TestBackwardCompatModePy:
         assert MODE_NAME_MAP["精簡SKU(限同OM)"] == "精簡SKU(限同OM)"
 
     def test_mode_descriptions_count(self):
-        assert len(MODE_DESCRIPTIONS) == 30
+        assert len(MODE_DESCRIPTIONS) == 31
 
     def test_receive_site_limit_codes(self):
         assert len(RECEIVE_SITE_LIMIT_MODE_CODES) == len(get_receive_limit_codes())

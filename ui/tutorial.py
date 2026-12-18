@@ -1,4 +1,4 @@
-"""模式導覽與說明分頁 — 以「幫用家選對模式」為核心的互動導覽 + 完整 30 模式邏輯審查。
+"""模式導覽與說明分頁 — 以「幫用家選對模式」為核心的互動導覽 + 完整 31 模式邏輯審查。
 """
 
 from pathlib import Path
@@ -19,7 +19,7 @@ from ui.mode_guide import (
     recommend_mode,
 )
 
-_AUDIT_HTML_PATH = Path(__file__).resolve().parent.parent / 'docs' / 'KiLo_30模式邏輯審查.html'
+_AUDIT_HTML_PATH = Path(__file__).resolve().parent.parent / 'docs' / 'KiLo_31模式邏輯審查.html'
 
 # 嵌入 iframe 時隱藏文件內置目錄：它與 hero 標題重複，亦會與 Streamlit 側邊欄爭位。
 # 下載的 HTML 仍保留完整目錄，不受此 CSS 影響。
@@ -229,7 +229,7 @@ def _render_recommendation_card(rec: ModeRecommendation) -> None:
 def _render_interactive_advisor() -> None:
     """互動式 3 步選模式助手。"""
     st.markdown("### 🧭 3 步協助選定合適模式")
-    st.caption("無需熟記 30 個模式代號：先選擇本次調貨目的，再回答 1 至 2 項簡單問題，系統即會推薦最合適模式並支援一鍵套用。")
+    st.caption("無需熟記 31 個模式代號：先選擇本次調貨目的，再回答 1 至 2 項簡單問題，系統即會推薦最合適模式並支援一鍵套用。")
 
     goal_labels = {key: label for key, label, _desc in GOALS}
     goal_descs = {key: desc for key, _label, desc in GOALS}
@@ -430,6 +430,9 @@ def _render_interactive_advisor() -> None:
                     == "允許跨 OM（剩餘一律退 D001）"
                 )
 
+        elif goal == "balance":
+            st.caption("此情境無需再回答其他問題：系統只按固定存貨上限（預設 10 件）平衡，不看銷量及 Safety Stock；上限可於步驟 2 調整。")
+
     with col_a:
         st.markdown("**第 3 步：推薦模式及說明**")
         rec = recommend_mode(goal, answers)
@@ -460,7 +463,7 @@ def _render_cross_mode_essentials() -> None:
             <div style="background:#FFFFFF;border:1px solid #E2E8F0;border-left:4px solid #D97706;border-radius:12px;padding:16px 18px;height:100%;">
                 <div style="font-weight:800;font-size:15px;color:#0F172A;margin-bottom:6px;">⭐ 關注優先店舖（Priority Sites）</div>
                 <ul style="margin:0;padding-left:18px;font-size:13.5px;color:#334155;line-height:1.7;">
-                    <li><strong>無需為保護個別重點店舖而轉換模式：</strong>全線 30 個模式均可疊加使用。</li>
+                    <li><strong>無需為保護個別重點店舖而轉換模式：</strong>全線 31 個模式均可疊加使用。</li>
                     <li>上載檔案後，於「🏠 調貨工作台」步驟 2 展開「特別保護／優先補貨店舖」輸入或貼上 Site Code。</li>
                     <li>列入之店舖自動享有：<strong>接收排最優先 ＋ 受保護禁止轉出</strong>（OM 規則沿用所選模式；留空則不影響原有行為）。</li>
                 </ul>
@@ -495,9 +498,9 @@ def _render_quick_reference() -> None:
 
 
 def _render_audit_page() -> None:
-    """完整邏輯審查（docs/KiLo_30模式邏輯審查.html）以 iframe 嵌入。"""
+    """完整邏輯審查（docs/KiLo_31模式邏輯審查.html）以 iframe 嵌入。"""
     if not _AUDIT_HTML_PATH.exists():
-        st.error("找不到 `docs/KiLo_30模式邏輯審查.html`。請先執行 `python audit/build_doc.py` 重建文件。")
+        st.error("找不到 `docs/KiLo_31模式邏輯審查.html`。請先執行 `python audit/build_doc.py` 重建文件。")
         return
 
     mtime = _AUDIT_HTML_PATH.stat().st_mtime
@@ -508,12 +511,12 @@ def _render_audit_page() -> None:
 
     info_col, dl_col = st.columns([3.4, 1])
     with info_col:
-        st.caption("完整 30 模式逐行邏輯審查、可重跑模擬範例與公式附錄。需要目錄跳轉、全螢幕閱讀或列印（A4 橫向）？請下載 HTML。")
+        st.caption("完整 31 模式逐行邏輯審查、可重跑模擬範例與公式附錄。需要目錄跳轉、全螢幕閱讀或列印（A4 橫向）？請下載 HTML。")
     with dl_col:
         st.download_button(
             "⬇️ 下載完整 HTML",
             data=raw_html.encode("utf-8"),
-            file_name="KiLo_30模式邏輯審查.html",
+            file_name="KiLo_31模式邏輯審查.html",
             mime="text/html",
             help="下載後以瀏覽器開啟，可用目錄跳轉、全螢幕閱讀或列印為 PDF。",
             width="stretch",
@@ -525,7 +528,7 @@ def _render_audit_page() -> None:
 def render_tutorial_page():
     sub_guide, sub_audit = st.tabs([
         "🧭 互動選模式導覽",
-        "🔬 完整 30 模式邏輯審查（詳解／下載）",
+        "🔬 完整 31 模式邏輯審查（詳解／下載）",
     ])
 
     with sub_guide:

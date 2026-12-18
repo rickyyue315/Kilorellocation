@@ -1,6 +1,6 @@
 """
-庫存調貨建議系統 v2.40.0 - Streamlit 應用程式
-支援三十模式系統：A(保守轉貨)/A1(保守轉貨-轉出店舖不餘存貨1件)/B(加強轉貨)/B2(附加B特別模式)/B2a(附加B2a特別模式)/B2L(附加B2L特別模式)/B2La(附加B2La特別模式)/B3(附加B跨OM特別模式)/B3a(附加B3a跨OM特別模式)/B3L(附加B3L跨OM特別模式)/B3La(附加B3La跨OM特別模式)/C(重點補0)/C1(重點補0-只補0/1(或自選數量))/C2(附加C跨OM重點補0)/D(清貨轉貨)/D2(清貨轉貨ND限定)/E1(強制轉出)/E1b(強制轉出優先類型接收)/E2(強制轉出跨OM)/F(目標優化)/F2(F指定模式)/F3(目標性補0)/NST(New Shop Target調貨)/ND1(ND同OM轉貨)/ND2(ND混合OM轉貨)/ND3(ND限同OM轉貨補0)/ND4(ND限同OM轉貨補0及有銷售記錄)/精簡SKU(限同OM)/精簡SKU(跨OM)/精簡SKU(退D001)
+庫存調貨建議系統 v2.41.0 - Streamlit 應用程式
+支援三十一模式系統：A(保守轉貨)/A1(保守轉貨-轉出店舖不餘存貨1件)/B(加強轉貨)/B2(附加B特別模式)/B2a(附加B2a特別模式)/B2L(附加B2L特別模式)/B2La(附加B2La特別模式)/B3(附加B跨OM特別模式)/B3a(附加B3a跨OM特別模式)/B3L(附加B3L跨OM特別模式)/B3La(附加B3La跨OM特別模式)/C(重點補0)/C1(重點補0-只補0/1(或自選數量))/C2(附加C跨OM重點補0)/D(清貨轉貨)/D2(清貨轉貨ND限定)/E1(強制轉出)/E1b(強制轉出優先類型接收)/E2(強制轉出跨OM)/F(目標優化)/F2(F指定模式)/F3(目標性補0)/NST(New Shop Target調貨)/BAL(平衡庫存-不看銷量)/ND1(ND同OM轉貨)/ND2(ND混合OM轉貨)/ND3(ND限同OM轉貨補0)/ND4(ND限同OM轉貨補0及有銷售記錄)/精簡SKU(限同OM)/精簡SKU(跨OM)/精簡SKU(退D001)
 採用清晰 4 步工作流程：1. 上載檔案 → 2. 模式與設定 → 3. 檢視結果 → 4. 匯出報表
 """
 
@@ -72,6 +72,8 @@ def _describe_extra_params(config: dict) -> str:
         parts.append(f"每店上限 {config.get('c1_ceiling')} 件")
     if mode_code == "精簡SKU(限同OM)":
         parts.append("剩餘退 D001" if config.get("sku_return_d001", True) else "剩餘不退 D001")
+    if mode_code == "BAL":
+        parts.append(f"存貨上限 {config.get('balance_limit', 10)} 件")
     return " · ".join(p for p in parts if p)
 
 
@@ -151,6 +153,8 @@ def _restore_config_widgets_from_snapshot(snap: dict) -> None:
         st.session_state["c1_threshold"] = snap["c1_threshold"]
     if snap.get("c1_ceiling") is not None:
         st.session_state["c1_ceiling"] = snap["c1_ceiling"]
+    if snap.get("balance_limit") is not None:
+        st.session_state["balance_limit"] = snap["balance_limit"]
     if "priority_sites_raw" in snap:
         st.session_state["priority_sites_raw"] = snap["priority_sites_raw"]
 
@@ -512,6 +516,7 @@ with tab_system:
             f_fulfill_small_first = sidebar_config["f_fulfill_small_first"]
             nst_max_source_shops = sidebar_config["nst_max_source_shops"]
             sku_return_d001 = sidebar_config["sku_return_d001"]
+            balance_limit = sidebar_config["balance_limit"]
             matched_priority_sites = sidebar_config["matched_priority_sites"]
 
             # 檢查 B2/B3 Type 欄位與套用 Turnday 保底
@@ -555,7 +560,7 @@ with tab_system:
             current_run_key = (
                 f"{mode_code}_{b_special_receive_site_limit_option}_{f2_allow_hd_transfer}_"
                 f"{d2_site_limit_mode}_{c1_threshold}_{c1_ceiling}_{f_fulfill_small_first}_"
-                f"{nst_max_source_shops}_{sku_return_d001}_{floor_body}_{turnday_days}_"
+                f"{nst_max_source_shops}_{sku_return_d001}_{balance_limit}_{floor_body}_{turnday_days}_"
                 f"{mtd_as_of_date.isoformat()}_{_priority_key}_{uploaded_filename}_{active_file['size']}"
             )
             can_return_to_existing = (
@@ -597,6 +602,7 @@ with tab_system:
                         nst_max_source_shops=nst_max_source_shops,
                         sku_return_d001=sku_return_d001,
                         priority_sites=matched_priority_sites,
+                        balance_limit=balance_limit,
                     )
                     recommendations = transfer_logic.generate_transfer_recommendations(df, mode_name)
 

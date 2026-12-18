@@ -1,5 +1,28 @@
 # 版本更新記錄
 
+## v2.41.0 (2026-12-18)
+
+### 新增 BAL「平衡庫存（不看銷量）」模式（第 31 個模式）
+
+#### 背景與目標
+- 有門市反映接收店舖明明已有 10 件或以上存貨，仍被安排接收調貨；OM 判斷「缺貨」只看平均件數，不看 Turnday，導致高銷量店即使存貨充足仍持續有需求。
+- 新增一個只按存貨件數平衡、完全不看銷量的調撥情景：在 D001 缺貨時，總存貨低於固定上限（預設 10 件）的 RF 店舖才有需求，10 件或以上店舖（即使高銷量）零需求。
+
+#### 變更說明
+- **新模式的邏輯**（與 C1「只按門檻」及精簡 SKU「超出上限」相近，但改用固定件數上限並移除銷量／Safety 依賴）：
+  - 只看「現貨＋在途」總存貨，不看 Last Month／MTD 銷量、不看 Safety Stock／Turnday；只限同 OM 配對。
+  - **D001 缺貨條件**：讀取 I14 的 `D001 Net Stock Qty (CM)`（優先）或 `D001 Stock Qty (CM)`；若該 SKU 的 D001 存貨 > 0，整個 SKU 略過；檔案沒有 D001 欄位或全空時視為 D001 缺貨，照常配對。
+  - **接收**：RF 總存貨 < 上限 N（預設 10 件）才有需求，需求 = N − 總存貨；總存貨 ≥ N（包括 10 件或以上高銷量店）完全沒有需求；零銷量店舖低於上限同樣有需求。
+  - **來源**：ND 維持正常限制（不可接收，淨存貨 > 0 全數轉出）；RF 總存貨 > N 只轉出超額 = min(總存貨 − N, 淨存貨)，不設最高銷量保護。
+  - **配對**：接收店按總存貨最低優先；來源 ND 先於 RF 超額；保留 1 件轉移（例如 9 件店可補 1 件至 10 件），此模式不做單件合併。
+  - **UI 參數**：步驟 2 可設定「存貨上限 N」（1–100 件，預設 10 件）；已納入執行快取鍵。
+  - 新增來源類型「平衡庫存RF轉出」、接收類型「平衡庫存接收」及對應備註文字。
+- **整合**：`models/mode_registry.py`（第 31 個模式 `BAL`）、`strategies/balance_mode.py`（新檔）、`business_logic.py`、`services/notes.py`、`services/post_processing.py`、`ui/mode_selector.py`、`ui/mode_docs.py`、`ui/mode_guide.py`、`ui/display.py`、`ui/tutorial.py`、`app.py`。
+- **文件**：`README.md`、`VERSION.md`、`config.py`、`app.py` 模組說明、`ui/tutorial.py`、`調貨模式詳解.txt`、`transfer_logic_ai_brief.md`、`audit/mode_spec.py`、`audit/scenarios.py`、`audit/build_doc.py`；審查文件重建為 `docs/KiLo_31模式邏輯審查.html`／`.md`。
+- **測試**：新增 `tests/test_balance_mode.py`；更新模式數量與導覽覆蓋測試。
+
+---
+
 ## v2.40.0 (2026-12-13)
 
 ### 介面全面優化與香港繁體書面語標準化（純顯示層升級，調貨演算法與 Excel 匯出維持不變）

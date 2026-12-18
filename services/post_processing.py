@@ -141,7 +141,9 @@ def optimize_single_piece_transfers(
         return recommendations
 
     D_FAMILY_MODES = {'清貨轉貨', '清貨轉貨(ND限定)'}
-    if mode in D_FAMILY_MODES:
+    # BAL 平衡庫存：刻意保留 1 件轉移（讓 9 件店舖可補 1 件至上限 10），不做單件合併
+    SINGLE_PIECE_EXEMPT_MODES = D_FAMILY_MODES | {'平衡庫存(不看銷量)'}
+    if mode in SINGLE_PIECE_EXEMPT_MODES:
         return recommendations
 
     _priority_sites = priority_sites or set()

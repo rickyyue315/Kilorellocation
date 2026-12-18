@@ -10,6 +10,7 @@ import pandas as pd
 import streamlit as st
 
 from config import (
+    BALANCE_LIMIT_DEFAULT,
     FLOOR_BODY_SAFETY,
     FLOOR_BODY_TURNDAY,
     TURNDAY_DEFAULT_DAYS,
@@ -38,18 +39,19 @@ _QUICK_SCENARIO_CARDS: List[Tuple[str, str, str]] = [
     ("E1", "強制調離指定貨品", "將 Excel 標記 ALL 的指定商品全數強制轉出"),
 ]
 
-# 按業務目的分類，減輕一次檢視 30 個模式的負擔
+# 按業務目的分類，減輕一次檢視 31 個模式的負擔
 _MODE_CATEGORIES: List[Tuple[str, Optional[Tuple[str, ...]]]] = [
-    ("全部 (30)", None),
+    ("全部 (31)", None),
     ("📦 日常補貨 (A·B)", ("A", "A1", "B", "B2", "B2a", "B2L", "B2La", "B3", "B3a", "B3L", "B3La")),
     ("🚨 重點補零 (C)", ("C", "C1", "C2")),
+    ("⚖️ 平衡庫存 (BAL)", ("BAL",)),
     ("🧹 清貨／精簡SKU (D·精簡)", ("D", "D2", "精簡SKU(限同OM)", "精簡SKU(跨OM)", "精簡SKU(退D001)")),
     ("🎯 指定目標 (F·NST)", ("F", "F2", "F3", "NST")),
     ("⛔ 強制轉出 (E)", ("E1", "E1b", "E2")),
     ("🔄 ND 店舖互補", ("ND1", "ND2", "ND3", "ND4")),
 ]
 
-# 30 個模式的正式書面語摘要：(出貨來源, 接收對象, 適用說明)
+# 31 個模式的正式書面語摘要：(出貨來源, 接收對象, 適用說明)
 _BUYER_MODE_SUMMARY: Dict[str, Tuple[str, str, str]] = {
     "A": ("存貨高於留貨底線的店舖（RF 最多轉出 20%）", "低於留貨底線的同區缺貨店舖", "最穩健保守，確保出貨店舖維持留貨底線以上。"),
     "A1": ("同 A 模式，並自動避免出貨店舖轉後剛好剩餘 1 件", "低於留貨底線的同區缺貨店舖（必要時可多收 1 件）", "適合希望減少店內僅餘 1 件零散存貨的情況。"),
@@ -81,11 +83,13 @@ _BUYER_MODE_SUMMARY: Dict[str, Tuple[str, str, str]] = {
     "精簡SKU(限同OM)": ("ND 存貨及超出上限（Cap）的 RF 存貨", "同區不足上限的 RF 店舖；剩餘貨量可選退回中央倉 D001", "控制門市存貨上限，集中貨源並減少尾貨分散。"),
     "精簡SKU(跨OM)": ("ND 存貨及超出上限（Cap）的 RF 存貨", "不足上限的 RF 店舖（可跨區）；剩餘貨量一律退回 D001", "跨區集中存貨至高銷量門市，配對餘額全數退倉。"),
     "精簡SKU(退D001)": ("ND 存貨及超出上限（Cap）的 RF 存貨", "不進行店舖間配對，全部建議退回中央倉 D001", "適合一次過安排超額及滯銷貨品直接退回中央倉。"),
+    "BAL": ("總存貨高於上限（預設 10 件）的 RF 店舖（只轉出超額部分）及 ND 店舖（淨存全轉）", "同區總存貨低於上限的 RF 店舖（不看銷量、不看 Safety）", "D001 缺貨時按固定件數平衡門市存貨；10 件或以上店舖不會再有需求，即使高銷量。"),
 }
 
 # 模式風險等級標示（與導覽頁一致）
 _MODE_RISK_LEVEL: Dict[str, str] = {
     "A": "低", "A1": "低", "C1": "低", "D2": "低", "ND4": "低",
+    "BAL": "低中",
     "B": "低中", "C": "低中", "ND1": "低中", "ND3": "低中", "精簡SKU(限同OM)": "低中",
     "B2": "中", "B2a": "中", "B2L": "中", "B2La": "中", "C2": "中", "D": "中",
     "NST": "中", "ND2": "中", "精簡SKU(跨OM)": "中", "精簡SKU(退D001)": "中",
@@ -112,6 +116,8 @@ def required_columns_hint(mode_code: str) -> str:
         must_have.append("ALL（強制轉出標記）")
     if mode_code in ("F", "F2", "F3", "NST"):
         must_have.append("Target（目標補貨件數）")
+    if mode_code == "BAL":
+        return "基本欄位；D001 存貨欄位（如 D001 Net Stock Qty (CM)）為選填，I14 報表已包含"
     if not must_have:
         return "僅需基本欄位（Article / OM / RP Type / Site / 庫存 / 銷量 / MOQ）"
     return "除基本欄位外，Excel 必須包含：" + "、".join(must_have)
@@ -504,6 +510,19 @@ def render_step2_mode_and_config(
         else:
             st.session_state.pop("c1_ceiling", None)
 
+        balance_limit = BALANCE_LIMIT_DEFAULT
+        if mode_code == "BAL":
+            has_mode_params = True
+            balance_limit = st.number_input(
+                "存貨上限 N（現貨＋在途少於 N 件才有需求；預設 10 件）",
+                min_value=1, max_value=100, value=BALANCE_LIMIT_DEFAULT, step=1,
+                key="balance_limit",
+                help="總存貨（現貨＋在途）達 N 件或以上的店舖不會有需求，即使高銷量；總存貨高於 N 件的超額部分可轉出，ND 淨存貨全數轉出。",
+            )
+            st.caption("💡 預設上限 10 件：10 件或以上（包括高銷量店）不會接收；少於 10 件的 RF 店舖才有需求，不看銷量與 Safety Stock。")
+        else:
+            st.session_state.pop("balance_limit", None)
+
         if not has_mode_params:
             st.markdown(
                 '<div class="setting-focus-note">'
@@ -561,6 +580,7 @@ def render_step2_mode_and_config(
         "f_fulfill_small_first": f_fulfill_small_first,
         "nst_max_source_shops": nst_max_source_shops,
         "sku_return_d001": sku_return_d001,
+        "balance_limit": int(balance_limit),
         "matched_priority_sites": matched_priority_sites,
         "priority_sites_raw": priority_sites_raw,
     }

@@ -140,6 +140,24 @@ def render_upload_requirements(mode_code: str):
             - 精簡SKU(限同OM) 可自選剩餘貨量是否退回 D001；精簡SKU(跨OM) 剩餘一律退回 D001；精簡SKU(退D001) 不做店舖配對，直接全數退倉。
             """
         )
+    elif mode_code == "BAL":
+        st.markdown(
+            """
+            **基本欄位：**
+            - `Article`、`Article Description`、`OM`、`RP Type`、`Site`
+
+            **存貨欄位：**
+            - `SaSa Net Stock`、`Pending Received`、`Safety Stock`、`MOQ`
+
+            **選填 D001 欄位：**
+            - `D001 Net Stock Qty (CM)` 或 `D001 Stock Qty (CM)`（I14 報表已包含）；若該 SKU 的 D001 存貨 > 0，模式會略過該 SKU；沒有此欄位則視為 D001 缺貨照常配對。
+
+            **⚠️ 特殊說明：**
+            - 只看「現貨＋在途」件數，不看銷量及 Safety Stock。
+            - D001 缺貨時，RF 店舖總存貨少於上限（預設 10 件）才有需求；10 件或以上（即使高銷量）不會接收；高於上限的超額存貨可轉出。
+            - ND 店舖不可接收，淨存貨全數轉出；只限同 OM 配對。
+            """
+        )
     else:
         st.markdown(
             """
