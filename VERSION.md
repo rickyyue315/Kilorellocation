@@ -1,5 +1,26 @@
 # 版本更新記錄
 
+## v2.41.1 (2026-12-19)
+
+### BAL 模式優化：改由高 Turnday 店舖先出貨，並限制每輪最多連續出至 2 間接收店
+
+#### 問題背景
+- 原版 BAL「平衡庫存（不看銷量）」在同優先級內以「超額件數由多至寡」排序出貨店，但貨量最多的店舖亦可能是最暢銷店舖，容易誤由高銷量店先行大量抽貨。
+- 舊配對流程以接收店逐間向外抽取，導致單一出貨店連續出貨予多間接收店後才輪到下一間。
+
+#### 變更說明
+- **來源按 Turnday 由高至低排序**：
+  - 於 `strategies/balance_mode.py` 新增 `_compute_turnday_ratio()`，計算 `總存貨（現貨＋在途） ÷ 有效銷量`（與 Turnday 成正比，毋須額外依賴截止日期；無銷量 ≤ 0 視為 `∞`，最先出貨）。
+  - 維持 ND（優先 1）先於 RF（優先 2）；同優先級內改按 `(-turnday_ratio, -transferable_qty, site)` 排序，讓滯銷／高周轉天數店舖先出貨，暢銷店排在最後。
+- **每輪最多連續出至 2 間接收店後輪換**：
+  - 於 `config.py` 新增 `BALANCE_MAX_RECEIVE_SITES_PER_TURN = 2`。
+  - 重寫 `BalanceModeStrategy.match()` 為按優先級分層的輪轉配對：每間出貨店每輪最多出貨至 2 間不同接收店，隨即輪到下一間高 Turnday 出貨店；若整輪完畢後仍有未滿足需求及餘貨，再進入下一輪繼續配對，避免餘貨滯留。
+- **防禦性修正**：`services/source_dest_factory.py` 的 `make_source()`／`make_dest()` 統一改用 `row.get('Effective Sold Qty', 0)`，避免缺少該欄時出現 `KeyError`。
+- **測試**：於 `tests/test_balance_mode.py` 新增 7 個單元測試，覆蓋高 Turnday 排序、零銷量優先、ND 優先級保留、在途計入比率、欠缺欄位後備計算、最多 2 間輪換及跨輪續配。
+- **文件同步**：更新 `README.md`、`VERSION.md`、`config.py`、`app.py`、`business_logic.py`、`ui/tutorial.py`、`ui/mode_docs.py`、`ui/mode_guide.py`、`ui/mode_selector.py`、`ui/display.py`、`調貨模式詳解.txt`、`transfer_logic_ai_brief.md`、`audit/mode_spec.py`、`audit/build_doc.py` 並重建 `docs/KiLo_31模式邏輯審查.html`／`.md`。
+
+---
+
 ## v2.41.0 (2026-12-18)
 
 ### 新增 BAL「平衡庫存（不看銷量）」模式（第 31 個模式）

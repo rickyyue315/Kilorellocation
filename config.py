@@ -4,7 +4,7 @@
 
 import os
 
-VERSION = "v2.41.0"
+VERSION = "v2.41.1"
 
 # ── 執行環境偵測（Streamlit Community Cloud / 其他雲端容器 / 本機）──────
 
@@ -132,6 +132,8 @@ ND3_KEEP_STOCK = 3
 
 # BAL 平衡庫存（不看銷量）：存貨上限預設 10 件（現貨＋在途少於此數才有需求）
 BALANCE_LIMIT_DEFAULT = 10
+# BAL 每間出貨店每輪最多連續配對接收店數，達上限後輪到下一間高 Turnday 店舖
+BALANCE_MAX_RECEIVE_SITES_PER_TURN = 2
 
 D2_MAX_RECEIVE_SITES_PER_SOURCE = 2
 D2_NEEDED_QTY_MULTIPLIER = 2

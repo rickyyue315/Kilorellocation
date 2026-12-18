@@ -431,7 +431,7 @@ def _render_interactive_advisor() -> None:
                 )
 
         elif goal == "balance":
-            st.caption("此情境無需再回答其他問題：系統只按固定存貨上限（預設 10 件）平衡，不看銷量及 Safety Stock；上限可於步驟 2 調整。")
+            st.caption("此情境無需再回答其他問題：系統按固定存貨上限（預設 10 件）決定需求與超額（不看 Safety Stock），來源由高 Turnday 店舖先出且每輪最多出至 2 間便輪到下一間；上限可於步驟 2 調整。")
 
     with col_a:
         st.markdown("**第 3 步：推薦模式及說明**")

@@ -5,6 +5,8 @@ BAL 平衡庫存（不看銷量）模式測試
 - D001 缺貨時只看「現貨＋在途」件數，不看銷量、不看 Safety Stock
 - RF 總存貨 < 上限 N（預設 10）才有需求；>= N 完全沒有需求（即使高銷量）
 - RF 總存貨 > N 只轉出超額；ND 不可接收、淨存全轉；只限同 OM
+- 來源同優先級內按 Turnday（總存貨 ÷ 有效銷量）由高至低出貨；零銷量視為 ∞ 最先轉出
+- 每間出貨店每輪最多連續出貨至 2 間接收店，隨即輪到下一間出貨店（仍有需求及餘貨再進下一輪）
 - 保留 1 件轉移；D001 有存貨時整個 SKU 略過
 """
 
@@ -254,3 +256,123 @@ class TestBalanceD001Gate:
         ])
         _, recs = _run(df)
         assert len(recs) == 1
+
+
+class TestBalanceTurndayAndRotation:
+    def test_high_turnday_rf_source_ships_before_high_stock_best_seller(self):
+        """高庫存高銷量（低 Turnday）不可排在低銷量／零銷量（高 Turnday）之前出貨。"""
+        df = _df([
+            _row("BEST_SELLER", net=25, lm=50, mtd=0),   # 總25/銷50 = 0.50（最快賣，應最後出）
+            _row("SLOW_SELLER", net=14, lm=2, mtd=0),    # 總14/銷2  = 7.00（較慢賣）
+            _row("ZERO_SALES", net=12, lm=0, mtd=0),     # 銷0 → ∞（最先出）
+            _row("DEST", net=0),
+        ])
+        logic, recs = _run(df)
+        sources = logic.identify_sources(df, logic.mode_bal)
+        assert [s["site"] for s in sources] == ["ZERO_SALES", "SLOW_SELLER", "BEST_SELLER"]
+        # DEST 欠 10：先由 ZERO_SALES 轉 2，再由 SLOW_SELLER 轉 4，最後才由 BEST_SELLER 補 4（不會把 BEST_SELLER 超額 15 全拿走）
+        dests = logic.identify_destinations(df, logic.mode_bal)
+        raw_recs = logic._strategies["balance_mode"].match(
+            sources, dests, "000000000001", "Test Product", logic.mode_bal, "Ivy"
+        )
+        assert [(r["Transfer Site"], r["Transfer Qty"]) for r in raw_recs] == [
+            ("ZERO_SALES", 2),
+            ("SLOW_SELLER", 4),
+            ("BEST_SELLER", 4),
+        ]
+        by_src = {r["Transfer Site"]: r["Transfer Qty"] for r in recs}
+        assert by_src == {"ZERO_SALES": 2, "SLOW_SELLER": 4, "BEST_SELLER": 4}
+
+    def test_nd_priority_preserved_and_sorted_by_turnday(self):
+        """ND 仍排在 RF 之前（優先 1），同層內按 Turnday 由高至低排序。"""
+        df = _df([
+            _row("ND_FAST", rp="ND", net=8, lm=16),   # 0.5
+            _row("ND_SLOW", rp="ND", net=4, lm=1),    # 4.0
+            _row("ND_ZERO", rp="ND", net=2, lm=0),    # inf
+            _row("RF_SLOW", net=12, lm=1),            # 12.0
+            _row("DEST", net=0),
+        ])
+        logic, _ = _run(df)
+        sources = logic.identify_sources(df, logic.mode_bal)
+        assert [s["site"] for s in sources] == ["ND_ZERO", "ND_SLOW", "ND_FAST", "RF_SLOW"]
+
+    def test_source_rotates_after_two_destinations(self):
+        """每間出貨店最多連續出貨給 2 間接收店，即輪到下一間高 Turnday 店舖。"""
+        df = _df([
+            _row("S1_HIGH_TD", net=30, lm=1),   # ratio 30, excess 20
+            _row("S2_MID_TD", net=30, lm=3),    # ratio 10, excess 20
+            _row("S3_LOW_TD", net=30, lm=10),   # ratio 3,  excess 20
+            _row("D1", net=5),                  # 欠 5
+            _row("D2", net=5),                  # 欠 5
+            _row("D3", net=5),                  # 欠 5
+            _row("D4", net=5),                  # 欠 5
+            _row("D5", net=5),                  # 欠 5
+        ])
+        _, recs = _run(df)
+        assert [(r["Transfer Site"], r["Receive Site"], r["Transfer Qty"]) for r in recs] == [
+            ("S1_HIGH_TD", "D1", 5),
+            ("S1_HIGH_TD", "D2", 5),
+            ("S2_MID_TD", "D3", 5),
+            ("S2_MID_TD", "D4", 5),
+            ("S3_LOW_TD", "D5", 5),
+        ]
+
+    def test_round_robin_continues_next_round_when_demand_remains(self):
+        """所有出貨店輪過 2 間後若仍有需求及餘貨，進入下一輪繼續配對，不浪費貨源。"""
+        df = _df([
+            _row("S1", net=40, lm=1),   # ratio 40, excess 30
+            _row("S2", net=20, lm=2),   # ratio 10, excess 10
+            _row("D1", net=5),
+            _row("D2", net=5),
+            _row("D3", net=5),
+            _row("D4", net=5),
+            _row("D5", net=5),
+            _row("D6", net=5),
+        ])
+        logic, recs = _run(df)
+        assert [(r["Transfer Site"], r["Receive Site"], r["Transfer Qty"]) for r in recs] == [
+            ("S1", "D1", 5),
+            ("S1", "D2", 5),
+            ("S2", "D3", 5),
+            ("S2", "D4", 5),
+            ("S1", "D5", 5),
+            ("S1", "D6", 5),
+        ]
+        assert logic.perform_quality_checks(df, logic.mode_bal), logic.quality_errors
+
+    def test_single_donor_still_fulfills_all_destinations_across_rounds(self):
+        """只有一間出貨店時，跨多輪仍會補足所有低於上限的接收店。"""
+        df = _df([
+            _row("ONLY_SRC", net=35, lm=0),  # excess 25
+            _row("D1", net=5),
+            _row("D2", net=5),
+            _row("D3", net=5),
+            _row("D4", net=5),
+            _row("D5", net=5),
+        ])
+        _, recs = _run(df)
+        assert len(recs) == 5
+        assert sum(r["Transfer Qty"] for r in recs) == 25
+        assert {r["Receive Site"] for r in recs} == {"D1", "D2", "D3", "D4", "D5"}
+
+    def test_turnday_ratio_fallback_when_effective_sold_qty_missing(self):
+        """若 DataFrame 缺少 Effective Sold Qty，仍以後備欄位 LM + MTD 計算 Turnday 排序。"""
+        df = pd.DataFrame([
+            _row("FAST", net=20, lm=10, mtd=10),  # ratio 1.0
+            _row("SLOW", net=12, lm=1, mtd=1),    # ratio 6.0
+            _row("DEST", net=0),
+        ])
+        logic = TransferLogic()
+        sources = logic.identify_sources(df, logic.mode_bal)
+        assert [s["site"] for s in sources] == ["SLOW", "FAST"]
+
+    def test_pending_received_included_in_turnday_ratio(self):
+        """在途存貨計入總存貨，亦會反映於 Turnday 比率。"""
+        df = _df([
+            _row("WITH_PENDING", net=12, pending=8, lm=4),   # 總20/銷4 = 5.0
+            _row("NO_PENDING", net=16, pending=0, lm=4),     # 總16/銷4 = 4.0
+            _row("DEST", net=0),
+        ])
+        logic = TransferLogic()
+        sources = logic.identify_sources(df, logic.mode_bal)
+        assert [s["site"] for s in sources] == ["WITH_PENDING", "NO_PENDING"]

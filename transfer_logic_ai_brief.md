@@ -448,7 +448,7 @@ Draw one logic image that lets users compare all current transfer modes and unde
    - 精簡SKU(限同OM) surplus beyond Cap + optional D001 fallback (default on)
    - 精簡SKU(跨OM) cross-OM + HD/Windy + D001 fallback
    - 精簡SKU(退D001) all surplus directly returns to D001, no RF receive pairing
-   - BAL stock-level balancing (sales-agnostic): D001 OOS gate, fixed cap N (default 10), ND cannot receive/full transfer, same OM, 1-piece transfers retained
+   - BAL stock-level balancing (sales-agnostic demand): D001 OOS gate, fixed cap N (default 10), ND cannot receive/full transfer, same OM, donors sorted by Turnday desc (zero sales first), max 2 destinations per donor per turn (round-robin), 1-piece transfers retained
 
 ## Mode 精簡SKU(退D001): Simplified SKU - Return All to D001
 - source_method: `_sources_simplified_sku` (reuse existing)
@@ -471,23 +471,25 @@ Draw one logic image that lets users compare all current transfer modes and unde
 
 ## Mode BAL: Stock-Level Balancing (Sales-Agnostic)
 - source_method: `_sources_balance_mode`; strategy: `balance_mode` (custom matcher)
-- Version: v2.41.0
-- Purpose: when D001 (central warehouse) is out of stock, balance store stock to a fixed unit cap, ignoring sales and Safety Stock.
+- Version: v2.41.1
+- Purpose: when D001 (central warehouse) is out of stock, balance store stock to a fixed unit cap, ignoring sales and Safety Stock for demand/excess calculation, while prioritizing slow-turning (high Turnday) donors and rotating after 2 destinations per turn.
 - D001 gate: read `D001 Net Stock Qty (CM)` (preferred) or `D001 Stock Qty (CM)`:
   - SKU-level: if D001 stock > 0, skip the whole SKU (no recommendations).
   - If column missing / all empty: treat as D001 OOS and run normally.
 - Cap parameter: `balance_limit` (1–100, default 10, UI in step 2).
+- Turn rotation constant: `BALANCE_MAX_RECEIVE_SITES_PER_TURN = 2` (config.py).
 - Source rules:
   1. ND (normal restriction): Net Stock > 0 → full Net Stock transfer, priority 1, Source Type `ND轉出`.
   2. RF: Total Available (Net + Pending) > N → transferable = min(Total - N, Net Stock), priority 2, Source Type `平衡庫存RF轉出`.
-     - No highest-sales protection (sales ignored).
+     - No highest-sales protection (any excess store can still ship).
      - Total = N → neither source nor destination.
+  - Within each priority tier, sorted by `turnday_ratio` descending (`Total Available / Effective Sold Qty`; fallback `Last Month + MTD`; `<= 0` sales → `inf` shipped first), tie-broken by `-transferable_qty`, then `site`. Because coverage days is a file-wide constant, this matches exact Turnday descending without requiring `as_of_date`.
 - Destination rules:
   - RF only; Total Available < N → needed = N - Total Available, priority 1, Destination Type `平衡庫存接收`.
   - Stores with Total ≥ N (including 10+ high-sales stores) have NO demand.
   - Sales and Safety ignored entirely (zero-sales stores below N still have demand).
   - Sorted by Total Available ascending (lowest first).
-- Matching: same OM only; ND cannot receive; no dual role; destinations loop lowest stock first, sources ND (priority 1) then RF excess (priority 2, highest excess first); transfer = min(source remaining, dest needed); allow qty 1.
+- Matching: same OM only; ND cannot receive; no dual role; process priority tiers in order (ND=1 then RF=2); within each tier, round-robin over sources (highest Turnday first) where each source serves at most 2 distinct destinations (lowest stock first) per turn before rotating to the next source; repeat rounds while transfers occur so stock is not stranded; transfer = min(source remaining, dest needed); allow qty 1.
 - Post-processing: excluded from single-piece optimization (1-piece transfers kept so a 9-unit store can receive 1 to reach 10).
 - Labels: Source `ND轉出` / `平衡庫存RF轉出`; Destination `平衡庫存接收`.
 - Notes: source carries balance_limit; destination note shows `平衡上限N,已收X`.

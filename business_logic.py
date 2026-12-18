@@ -65,7 +65,7 @@ logger = logging.getLogger(__name__)
 
 
 class TransferLogic:
-    """調貨業務邏輯類 v2.41.0"""
+    """調貨業務邏輯類 v2.41.1"""
     
     def __init__(self, b_special_max_receive_sites_per_source: Optional[int] = None,
                  f2_allow_hd_transfer: bool = False,
