@@ -28,7 +28,7 @@ from ui.display import (
 from ui.mode_selector import render_step2_mode_and_config
 from ui.mojibake import fix_mojibake_text, patch_streamlit_text_rendering
 from ui.sidebar import render_sidebar
-from ui.styles import load_css
+from ui.styles import ICON_PATH, load_css, load_icon_data_uri
 from ui.tutorial import render_tutorial_page, render_upload_mode_suggestion
 
 
@@ -187,7 +187,7 @@ if str(get_setting("KILO_FIX_MOJIBAKE", "0")) == "1":
 
 st.set_page_config(
     page_title=fix_mojibake_text(f"庫存調貨建議系統 {VERSION}"),
-    page_icon="📦",
+    page_icon=str(ICON_PATH),
     layout="wide",
     initial_sidebar_state="expanded",
 )
@@ -210,7 +210,7 @@ if _pending_notice_boot:
 st.markdown(
     f"""
     <div class="app-header fade-in">
-        <div class="app-header__logo">📦</div>
+        <img class="app-header__logo" src="{load_icon_data_uri()}" alt="RP">
         <div>
             <h1 class="app-header__title">庫存調貨建議系統<span class="app-header__version">{VERSION}</span></h1>
             <p class="app-header__subtitle">零售門市存貨調撥分析工作台 · 上載檔案 → 選擇模式 → 檢視結果 → 匯出報表</p>

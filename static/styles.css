@@ -192,13 +192,9 @@ p, li { line-height: 1.65; color: var(--text-secondary); }
     border-bottom: 1px solid var(--border-default);
 }
 .app-header__logo {
-    width: 52px; height: 48px; flex-shrink: 0;
-    background: var(--bg-surface);
-    border: 1.5px solid var(--border-accent);
-    border-radius: var(--radius-md);
-    display: flex; align-items: center; justify-content: center;
-    font-size: 26px;
-    box-shadow: var(--shadow-sm);
+    width: 52px; height: 52px; flex-shrink: 0;
+    display: block;
+    filter: drop-shadow(0 2px 4px rgba(15, 23, 42, 0.18));
     transition: transform var(--dur-base) var(--ease-out);
 }
 .app-header__logo:hover { transform: scale(1.04); }
@@ -702,7 +698,7 @@ code, pre, .stCode {
 @media (max-width: 768px) {
     .block-container { padding: var(--space-3) !important; max-width: 100% !important; }
     .app-header { flex-direction: column; align-items: flex-start; gap: var(--space-3); }
-    .app-header__logo { width: 56px; height: 48px; font-size: 28px; }
+    .app-header__logo { width: 48px; height: 48px; }
     .app-header__title { font-size: 1.6rem !important; }
     h1 { font-size: 1.6rem !important; }
     h2 { font-size: 1.3rem !important; }
