@@ -1,5 +1,5 @@
 """
-業務邏輯模組 v2.41.0
+業務邏輯模組 v2.41.2
 實現調貨規則、源/目的地識別和匹配演算法
 支持三十一模式系統：A(保守轉貨)/A1(保守轉貨-轉出店舖不餘存貨1件)/B(加強轉貨)/B2(附加B特別模式)/B2a(附加B2a特別模式)/B2L(附加B2L特別模式)/B2La(附加B2La特別模式)/B3(附加B跨OM特別模式)/B3a(附加B3a跨OM特別模式)/B3L(附加B3L跨OM特別模式)/B3La(附加B3La跨OM特別模式)/C(重點補0)/C1(重點補0-只補0/1(或自選數量))/C2(附加C跨OM重點補0)/D(清貨轉貨)/D2(清貨轉貨ND限定)/E1(強制轉出)/E1b(強制轉出優先類型接收)/E2(強制轉出跨OM)/F(目標優化)/F2(F指定模式)/F3(目標性補0)/NST(New Shop Target調貨)/BAL(平衡庫存-不看銷量)/ND1(ND同OM轉貨)/ND2(ND混合OM轉貨)/ND3(ND限同OM轉貨補0)/ND4(ND限同OM轉貨補0及有銷售記錄)/精簡SKU(限同OM)/精簡SKU(跨OM)/精簡SKU(退D001)
 """
@@ -65,7 +65,7 @@ logger = logging.getLogger(__name__)
 
 
 class TransferLogic:
-    """調貨業務邏輯類 v2.41.1"""
+    """調貨業務邏輯類 v2.41.2"""
     
     def __init__(self, b_special_max_receive_sites_per_source: Optional[int] = None,
                  f2_allow_hd_transfer: bool = False,
@@ -254,7 +254,7 @@ class TransferLogic:
             remaining_stock = int(row['SaSa Net Stock']) - actual_transferable
             if remaining_stock >= safety_stock:
                 source_type = 'RF過剩轉出'
-                if actual_transferable == 1 and remaining_stock >= 3:
+                if actual_transferable == 1 and remaining_stock >= 3 and (remaining_stock - 1) >= safety_stock:
                     actual_transferable = 2
             else:
                 return None
@@ -270,8 +270,7 @@ class TransferLogic:
 
             ratio_cap = int(total_available * C_MODE_PERCENTAGE_CAP)
             abs_cap = self.c1_ceiling if mode in (self.mode_c, self.mode_c1, self.mode_c2) else C_MODE_ABS_CAP
-            capped_ratio = max(ratio_cap, 0)
-            raw_upper = min(capped_ratio, abs_cap) if capped_ratio > 0 else abs_cap
+            raw_upper = min(max(ratio_cap, 1), abs_cap)
             upper_limit = max(2, raw_upper) if mode == self.mode_c1 else max(1, raw_upper)
 
             actual_transferable = min(base_transferable, upper_limit, int(row['SaSa Net Stock']))
@@ -300,7 +299,7 @@ class TransferLogic:
         sources: List[Dict] = []
         if self._is_b_special_mode(mode):
             if 'Type' in group_df.columns:
-                type_series = group_df['Type'].astype(str).str.upper()
+                type_series = group_df['Type'].astype(str).str.strip().str.upper()
             else:
                 type_series = pd.Series("", index=group_df.index)
         else:
@@ -387,7 +386,7 @@ class TransferLogic:
     def identify_destinations(self, group_df: pd.DataFrame, mode: str) -> List[Dict]:
         mode_def = self._mode_by_name.get(mode)
         if mode_def and mode_def.dest_method:
-            if mode_def.strategy_key and mode_def.dest_method in ('_dests_f_mode', '_dests_e_mode', '_dests_b_special', '_dests_simplified_sku', '_dests_nd_mode', '_dests_nd3_mode', '_dests_nd4_mode', '_dests_balance_mode'):
+            if mode_def.strategy_key and mode_def.dest_method in ('_dests_f_mode', '_dests_e_mode', '_dests_b_special', '_dests_simplified_sku', '_dests_simplified_sku_return_d001', '_dests_nd_mode', '_dests_nd3_mode', '_dests_nd4_mode', '_dests_balance_mode'):
                 strategy = self._strategies[mode_def.strategy_key]
                 result = strategy.identify_destinations(group_df, mode)
                 if result is not None:
@@ -429,8 +428,9 @@ class TransferLogic:
             has_sales_history = row['Effective Sold Qty'] > 0
             
             if is_no_stock and has_sales_history:
-                needed_qty = row['Safety Stock']
-                destinations.append(_make_dest(row, int(needed_qty), 1, '緊急缺貨補貨', int(needed_qty)))
+                needed_qty = int(row['Safety Stock']) - int(total_available)
+                if needed_qty > 0:
+                    destinations.append(_make_dest(row, int(needed_qty), 1, '緊急缺貨補貨', int(row['Safety Stock'])))
                 continue
             
             is_insufficient_stock = total_available < row['Safety Stock']
@@ -458,6 +458,14 @@ class TransferLogic:
         Returns:
             匹配成功的調貨建議列表
         """
+        mode_def = self._mode_by_name.get(mode)
+        if mode_def and mode_def.strategy_key:
+            strategy = self._strategies[mode_def.strategy_key]
+            kwargs = {}
+            if mode_def.strategy_key in ('e1_mode', 'e2_mode', 'nd_mode'):
+                kwargs['om'] = om
+            return strategy.match(sources, destinations, article, product_desc, mode, **kwargs)
+
         if self._is_b_special_mode(mode):
             return self._strategies['b_special'].match(sources, destinations, article, product_desc, mode)
 
@@ -465,11 +473,13 @@ class TransferLogic:
             if mode == self.mode_nst:
                 return self._strategies['nst_mode'].match(sources, destinations, article, product_desc, mode)
             return self._strategies['f_mode'].match(sources, destinations, article, product_desc, mode)
-        
+
         if mode == self.mode_c2:
             return self._strategies['c2_mode'].match(sources, destinations, article, product_desc, mode)
 
         if self._is_simplified_sku_mode(mode):
+            if mode == self.mode_simplified_sku_return_d001:
+                return self._strategies['simplified_sku_return_d001'].match(sources, destinations, article, product_desc, mode)
             return self._strategies['simplified_sku'].match(sources, destinations, article, product_desc, mode)
 
         if mode == self.mode_d2 and self.d2_site_limit_mode != "unlimited":
@@ -627,8 +637,17 @@ class TransferLogic:
             else:
                 article, om = group_keys
             
-            # 拍攝 pre-match 快照（用於缺口報表）
-            snap = capture_pre_match_snapshot(sources, destinations, article, mode)
+            # 拍攝 pre-match 快照（用於缺口報表）：過濾無法配對的候選者，避免虛假缺口
+            snap_sources = sources
+            snap_dests = destinations
+            if self._is_b_special_mode(mode):
+                snap_dests = [d for d in destinations if d.get('priority', 99) in (0, 1, 2)]
+            elif mode in (self.mode_nd3, self.mode_nd4):
+                snap_sources = [s for s in sources if s.get('transferable_qty', 0) >= 2]
+                snap_dests = [d for d in destinations if d.get('needed_qty', 0) >= 2]
+            elif self._is_simplified_sku_mode(mode):
+                snap_sources = [s for s in sources if s.get('transferable_qty', 0) >= 2]
+            snap = capture_pre_match_snapshot(snap_sources, snap_dests, article, mode)
             self._pre_match_snapshots.append(snap)
 
             # 執行匹配
@@ -640,6 +659,7 @@ class TransferLogic:
                     kwargs['om'] = om
                 if strategy_key == 'e2_mode':
                     kwargs['group_df'] = group_df
+                    kwargs['snapshot'] = snap
                 recommendations = strategy.match(sources, destinations, article, product_desc, mode, **kwargs)
             else:
                 recommendations = self.match_transfers(article, om, sources, destinations, product_desc, mode)
@@ -667,11 +687,11 @@ class TransferLogic:
         all_recommendations = self._optimize_single_piece_transfers(all_recommendations, mode)
 
         if mode == self.mode_a1:
-            if optimize_a1_avoid_one_remainder(all_recommendations):
+            if optimize_a1_avoid_one_remainder(all_recommendations, pre_match_snapshots=self._pre_match_snapshots):
                 self._refresh_recommendation_fields(all_recommendations, mode)
 
         if mode == self.mode_nd4:
-            if optimize_nd4_avoid_one_remainder(all_recommendations):
+            if optimize_nd4_avoid_one_remainder(all_recommendations, pre_match_snapshots=self._pre_match_snapshots):
                 self._refresh_recommendation_fields(all_recommendations, mode)
 
         for rec in all_recommendations:

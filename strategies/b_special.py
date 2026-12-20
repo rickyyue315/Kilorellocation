@@ -72,7 +72,7 @@ def identify_destinations_b_special(group_df: pd.DataFrame) -> List[Dict]:
     destinations: List[Dict] = []
     rf_destinations = group_df[group_df['RP Type'] == 'RF']
     if 'Type' in rf_destinations.columns:
-        type_series = rf_destinations['Type'].astype(str).str.upper()
+        type_series = rf_destinations['Type'].astype(str).str.strip().str.upper()
     else:
         type_series = pd.Series("", index=rf_destinations.index)
 
@@ -129,7 +129,7 @@ class BSpecialStrategy(BaseMatchStrategy):
 
     def _get_type_series(self, group_df: pd.DataFrame):
         if 'Type' in group_df.columns:
-            return group_df['Type'].astype(str).str.upper()
+            return group_df['Type'].astype(str).str.strip().str.upper()
         return pd.Series("", index=group_df.index)
 
     def identify_sources(

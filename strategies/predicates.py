@@ -5,6 +5,11 @@ Predicate functions shared across strategies
 from typing import Any, Dict, Optional, Set
 
 
+def is_windy_om(om: Any) -> bool:
+    """Case-insensitive check for Windy OM."""
+    return str(om or '').strip().upper() == 'WINDY'
+
+
 def is_hd_to_hk_restricted(source_site: str, dest_site: str) -> bool:
     """Check if HD site is restricted from transferring to HA/HB/HC sites."""
     if not isinstance(source_site, str) or not source_site.upper().startswith('HD'):
@@ -56,7 +61,7 @@ def validate_pair(
         return False
     
     if cross_om:
-        if source.get('om') == 'Windy' and dest.get('om') != 'Windy':
+        if is_windy_om(source.get('om')) and not is_windy_om(dest.get('om')):
             return False
         if not allow_hd_to_hk and is_hd_to_hk_restricted(source['site'], dest['site']):
             return False

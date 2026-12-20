@@ -18,7 +18,10 @@ def run_quality_checks(
     errors: List[str] = []
     passed = True
 
-    df_indexed = df.set_index(['Article', 'Site'])
+    df_norm = df.copy()
+    if 'Site' in df_norm.columns:
+        df_norm['Site'] = df_norm['Site'].fillna('').astype(str).str.strip().str.upper()
+    df_indexed = df_norm.drop_duplicates(subset=['Article', 'Site'], keep='first').set_index(['Article', 'Site'])
 
     # 檢查1：轉出與接收的Article必須完全一致
     for rec in recommendations:
@@ -35,7 +38,7 @@ def run_quality_checks(
     # 檢查3：同一來源的累計Transfer Qty不得超過轉出店鋪的原始SaSa Net Stock
     cumulative_transfers_by_source = {}
     for rec in recommendations:
-        source_key = (rec['Article'], rec['Transfer Site'])
+        source_key = (rec['Article'], str(rec['Transfer Site']).strip().upper())
         cumulative_transfers_by_source[source_key] = cumulative_transfers_by_source.get(source_key, 0) + rec['Transfer Qty']
 
     for (article, transfer_site), total_qty in cumulative_transfers_by_source.items():
@@ -80,7 +83,7 @@ def run_quality_checks(
     # 檢查7：接收店鋪不能是ND類型
     if not skip_nd_check:
         for rec in recommendations:
-            receive_site = rec['Receive Site']
+            receive_site = str(rec['Receive Site']).strip().upper()
             article = rec['Article']
             key = (article, receive_site)
             if key in df_indexed.index:

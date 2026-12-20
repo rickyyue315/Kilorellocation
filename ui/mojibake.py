@@ -19,7 +19,7 @@ def fix_mojibake_text(value):
     if ftfy is None:
         return value
     try:
-        return ftfy.fix_text(value)
+        return ftfy.fix_text(value, fix_character_width=False)
     except Exception:
         return value
 

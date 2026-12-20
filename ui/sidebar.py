@@ -3,6 +3,7 @@
 （主要操作流程統一於主頁步驟 1 至 4 完成）。
 """
 
+import html
 from datetime import datetime
 from typing import Dict, Optional
 
@@ -74,7 +75,7 @@ def render_sidebar(
         status_badge = '<span class="side-summary__stage-tag side-summary__stage-tag--idle">等待上載</span>'
 
     file_line = (
-        f'<div class="side-summary__row"><strong>檔案：</strong>{uploaded_filename}</div>'
+        f'<div class="side-summary__row"><strong>檔案：</strong>{html.escape(str(uploaded_filename))}</div>'
         if uploaded_filename
         else '<div class="side-summary__row"><strong>檔案：</strong>尚未上載（請於主頁步驟 1 上載）</div>'
     )

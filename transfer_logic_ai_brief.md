@@ -16,7 +16,7 @@ Draw one logic image that lets users compare all current transfer modes and unde
   - Turnday floor = ceil(Daily Sold Rate x N days), N user-selectable 3-60 (default 14)
   - Daily Sold Rate = Effective Sold Qty / coverage days; coverage days = last-month calendar days + MTD as-of date day-of-month (user inputs the MTD data date, usually T-1; e.g. Aug 15 -> July 31 + 15 = 46 days)
   - When Turnday is selected, the Safety Stock column value is REPLACED by the Turnday floor before logic runs (original preserved in Original Safety Stock); zero-sales SKUs get floor = 0
-- Target (optional, for F/F2 modes)
+- Target (optional, for F/F2/F3/NST modes)
 - ALL (optional, for E1/E1b/E2 modes)
 - Type (optional, for B2/B2a/B2L/B2La/B3/B3a/B3L/B3La/E1b modes)
 
@@ -25,7 +25,7 @@ Draw one logic image that lets users compare all current transfer modes and unde
 2. Highest Effective Sold Qty RF store is protected from being a SOURCE.
 3. A site that is a SOURCE for a SKU cannot also be a DESTINATION for that SKU (no dual role).
 4. Same site cannot transfer to itself.
-5. For B2/B2a/B3/B3a only: if a Type=M (Mix) source store has higher total sales than destination store, the match is blocked.
+5. For B2/B2a/B2L/B2La/B3/B3a/B3L/B3La only: if a Type=M (Mix) source store has higher total sales than destination store, the match is blocked.
   - Total sales = Last Month Sold Qty + MTD Sold Qty
 6. Matching priority order (core flow, v2.11.3 optimized):
    - **C mode**: ND source -> Priority Zero Replenishment (highest priority for zero-stock stores)
@@ -47,7 +47,7 @@ Draw one logic image that lets users compare all current transfer modes and unde
      - C mode: Priority Zero Replenishment now served at EACH source priority level (before Emergency/Potential)
      - B Special: RF Surplus matched BEFORE Local Full Transfer (was reversed)
      - C1 mode: explicit Priority Zero rounds for RF Surplus then RF Enhanced
-7. **Post-processing (all modes)**: after all matching, single-piece transfer lines (Transfer Qty = 1) are eliminated:
+7. **Post-processing (all modes except D/D2 and BAL)**: after all matching, single-piece transfer lines (Transfer Qty = 1) are eliminated:
    - Strategy A (Rebalance): take 1 piece from another destination with qty ≥3 in same source group, making the 1-piece line become 2.
    - Strategy B (Merge): if no donor ≥3, merge the 1-piece into the highest-sales destination in the group (measured by Last Month Sold Qty + MTD Sold Qty), then remove the 1-piece record.
    - Exception: if the source store has only 1 transferable piece for that SKU in total, the single-piece line is preserved.
@@ -55,7 +55,7 @@ Draw one logic image that lets users compare all current transfer modes and unde
 8. **Floor body (v2.32.0, applies to ALL 31 modes)**: the system has two interchangeable floor bodies, orthogonal to mode selection (2 bodies x 31 modes):
    - Safety body (default): floor = uploaded Safety Stock. Behavior identical to v2.31.
    - Turnday body: floor = ceil(Daily Sold Rate x N days). Every Safety Stock touchpoint switches basis automatically: source floor (Total Available - S -> Total Available - T), source eligibility (Total Available > S -> > T), Emergency/Potential target (S -> T), Priority Zero target (max(S*0.5, 3) -> max(T*0.5, 3)), receive caps (max(S*2, 3) -> max(T*2, 3)), simplified-SKU cap (max(S*2, last-2-month sales*2) -> max(T*2, ...)).
-   - Fixed keep-stock floors NOT affected by body: C1 (net stock > 2), F3 (keep 2), NST (keep >= 2 + 75% cap), ND3/ND4 (keep 3).
+   - Fixed keep-stock floors NOT affected by body: C1 (net stock > 2), F3 (keep 2), NST (keep >= 2 + 75% cap), ND3/ND4 (keep 3), BAL (fixed limit N, ignores Safety/Turnday).
 9. **Priority Sites / 關注優先店舖 (v2.39.0, optional cross-mode modifier)**: after uploading the file, the user may type or paste a list of Site Codes (newline/comma/semicolon/space delimited; auto-reconciled against `df['Site']`):
    - **Source protection (all modes)**: priority sites are excluded from `sources` before matching (including E2 Phase 3 C-fallback and Simplified SKU D001 returns).
    - **Destination boost**: priority sites are matched ahead of all non-priority destinations at every source tier (general/B-special/C2/D2 promote them to priority 0; E1/E1b/E2/ND1-ND4/Simplified SKU place them first in list order; F/F2/F3/NST prioritize them within each tier and gap-fill). Single-piece post-processing will not merge a priority site's 1-piece transfer into a non-priority site.
@@ -75,6 +75,7 @@ Draw one logic image that lets users compare all current transfer modes and unde
 - ND Emergency Replenishment (ND1/ND2 mode)
 - ND Potential Replenishment (ND1/ND2 mode)
 - ND3 Zero-Fill Reception (ND3 mode)
+- ND4補0接收(有銷量): zero-stock ND stores with sales records (ND4 mode)
 - 精簡SKU接收: RF stores, cap = Max(Safety×2, Last2Month×2)
 - 平衡庫存接收: RF stores with Total Available < N (default 10), needed = N - Total Available; sales and Safety ignored
 - 退回D001: leftover surplus return
@@ -90,6 +91,7 @@ Draw one logic image that lets users compare all current transfer modes and unde
 - NST Mode ND Transfer / NST Mode RF Transfer (NST mode)
 - ND Smart Transfer (ND1/ND2 mode)
 - ND3 Smart Transfer (Retain 3) (ND3 mode)
+- ND4轉出(保留3件) / ND4轉出(無銷量全轉) (ND4 mode)
 - 精簡SKU ND轉出 / 精簡SKU RF轉出 (Simplified SKU modes)
 - 平衡庫存RF轉出: RF stores with Total Available > N, transferable = min(Total - N, Net Stock) (BAL mode)
 - 精簡SKU(退D001) 退回D001 (Simplified SKU Return to D001 mode)
@@ -144,6 +146,11 @@ Draw one logic image that lets users compare all current transfer modes and unde
 - Destination labels: Type T High Sales, Type M High Sales, Type T Safety, Type M Safety
 - Goal: stronger rebalancing with Type=L exception
 
+## Modes B2a / B2L / B2La (same-OM variants of B2)
+- **B2a**: B2 + Type=T stores cannot be sources
+- **B2L**: B2 + Type=L low-sales sources retain 2 pieces instead of full transfer
+- **B2La**: B2L + Type=T stores cannot be sources
+
 ## Mode B3: Enhanced Plus Cross-OM
 - Same source/destination logic as Mode B2
 - Grouping differs: allow cross-OM matching
@@ -152,6 +159,11 @@ Draw one logic image that lets users compare all current transfer modes and unde
   - Windy source can only transfer to Windy destinations
 - Also keeps B2 Mix guard rule (Type=M high-sales source cannot transfer to lower-sales destination)
 - Goal: cross-OM enhanced transfers with Type=L exception
+
+## Modes B3a / B3L / B3La (cross-OM variants of B3)
+- **B3a**: B3 + Type=T stores cannot be sources
+- **B3L**: B3 + Type=L low-sales sources retain 2 pieces instead of full transfer
+- **B3La**: B3L + Type=T stores cannot be sources
 
 ## Mode C: Priority Zero Stock
 - Source rules: RF Surplus + RF Enhanced, **plus ND stores (full net stock)**
@@ -416,7 +428,7 @@ Draw one logic image that lets users compare all current transfer modes and unde
 
 1. Start block: Input Excel -> Data validation -> Compute derived fields
 2. Common Rules block (ND only source, protect highest RF, no dual role)
-3. Split into modes A, B, B2, B2a, B2L, B2La, B3, B3a, B3L, B3La, C, C1, C2, D, D2, E1, E1b, E2, F, F2, F3, NST, ND1, ND2, ND3, 精簡SKU(限同OM), 精簡SKU(跨OM), 精簡SKU(退D001) (parallel columns)
+3. Split into modes A, A1, B, B2, B2a, B2L, B2La, B3, B3a, B3L, B3La, C, C1, C2, D, D2, E1, E1b, E2, F, F2, F3, NST, BAL, ND1, ND2, ND3, ND4, 精簡SKU(限同OM), 精簡SKU(跨OM), 精簡SKU(退D001) (parallel columns, 31 modes total)
 4. For each mode, show:
    - Source criteria
    - Transfer caps

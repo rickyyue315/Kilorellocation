@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>KiLo 31 模式邏輯審查 — v2.41.0</title>
+<title>KiLo 31 模式邏輯審查 — v2.41.2</title>
 <style>
 :root{
   --ink:#0f172a; --body:#334155; --muted:#64748b; --line:#e2e8f0;
@@ -191,7 +191,7 @@ p{margin:0 0 12px}
   <h1>KiLo 調貨系統：選對模式導覽與 31 模式邏輯審查</h1>
   <p class="sub">先用「模式地圖」按今次營運目的快速鎖定模式，再按需查閱保底主體、家族對照、逐個模式的「來源 → 可轉量 → 配對 → 接收 → 後處理」與可重跑模擬範例。香港書面語，關鍵術語保留英文。</p>
   <div class="meta">
-    <span>版本 <b>v2.41.0</b></span>
+    <span>版本 <b>v2.41.2</b></span>
     <span>模式 <b>31</b>　家族 <b>10</b></span>
     <span>保底主體 <b>Safety / Turnday</b></span>
     <span>跨模式功能 <b>關注優先店舖 / I14 自動識別</b></span>
@@ -1525,7 +1525,7 @@ p{margin:0 0 12px}
 <h3 style="margin-top:28px;">7.4　名詞對照</h3>
 <table class='tbl'><thead><tr><th>術語</th><th>英文 / 全稱</th><th>備註</th></tr></thead><tbody><tr><td><b>RF / ND</b></td><td>Retail Floor（門店）／ Non-Display（非陳列點／倉）</td><td>ND 一般只出不入；ND1–4 例外</td></tr><tr><td><b>OM</b></td><td>Operation Manager 區組</td><td>同 OM／跨 OM 是模式最重要的分界</td></tr><tr><td><b>Safety Stock</b></td><td>安全庫存（保底）</td><td>Turnday 主體下會被換成日均銷量×日數</td></tr><tr><td><b>Pending Received</b></td><td>在途未收</td><td>計入總庫存，但不可轉出</td></tr><tr><td><b>Effective Sold Qty</b></td><td>有效銷量 = 上月 + MTD</td><td>最高銷量保護、Mix 保護的基準</td></tr><tr><td><b>Target</b></td><td>指定接收量</td><td>F 系列是「追加量」，不是「補至量」</td></tr><tr><td><b>Cap</b></td><td>存貨上限</td><td>精簡 SKU 的 max(Safety×2, 2 月銷×2)</td></tr><tr><td><b>P1 / P2</b></td><td>優先級 1 / 2</td><td>配對回合的先後，不是店舖等級</td></tr><tr><td><b>Rebalance</b></td><td>重新平衡</td><td>後處理把 1 件線併入其他線</td></tr><tr><td><b>D001</b></td><td>中央倉／退回點</td><td>精簡 SKU 的虛擬接收點；BAL 以 D001 存貨欄位判斷是否缺貨</td></tr><tr><td><b>Turnday</b></td><td>日均銷量 × 日數</td><td>取代 Safety 的保底主體</td></tr></tbody></table>
 <div class="footer">
-  <p>KiLo 庫存調貨建議系統 · 31 模式邏輯審查 · v2.41.0 · 產生日期 2026-12-18</p>
+  <p>KiLo 庫存調貨建議系統 · 31 模式邏輯審查 · v2.41.2 · 產生日期 2026-12-20</p>
   <p>規則來源：<code>business_logic.py</code>、<code>models/mode_registry.py</code>、<code>strategies/</code>、<code>services/</code>。示例重跑：<code>python audit/scenarios.py</code>；文件重建：<code>python audit/build_doc.py</code>。</p>
 </div>
 </section>

@@ -1,9 +1,10 @@
 """
-庫存調貨建議系統 v2.41.1 - Streamlit 應用程式
+庫存調貨建議系統 v2.41.2 - Streamlit 應用程式
 支援三十一模式系統：A(保守轉貨)/A1(保守轉貨-轉出店舖不餘存貨1件)/B(加強轉貨)/B2(附加B特別模式)/B2a(附加B2a特別模式)/B2L(附加B2L特別模式)/B2La(附加B2La特別模式)/B3(附加B跨OM特別模式)/B3a(附加B3a跨OM特別模式)/B3L(附加B3L跨OM特別模式)/B3La(附加B3La跨OM特別模式)/C(重點補0)/C1(重點補0-只補0/1(或自選數量))/C2(附加C跨OM重點補0)/D(清貨轉貨)/D2(清貨轉貨ND限定)/E1(強制轉出)/E1b(強制轉出優先類型接收)/E2(強制轉出跨OM)/F(目標優化)/F2(F指定模式)/F3(目標性補0)/NST(New Shop Target調貨)/BAL(平衡庫存-不看銷量)/ND1(ND同OM轉貨)/ND2(ND混合OM轉貨)/ND3(ND限同OM轉貨補0)/ND4(ND限同OM轉貨補0及有銷售記錄)/精簡SKU(限同OM)/精簡SKU(跨OM)/精簡SKU(退D001)
 採用清晰 4 步工作流程：1. 上載檔案 → 2. 模式與設定 → 3. 檢視結果 → 4. 匯出報表
 """
 
+import html
 import io
 import logging
 from typing import Sequence
@@ -84,9 +85,9 @@ def _describe_detected_special_columns(original_columns: Sequence[str], df) -> s
     tags = []
     if "TYPE" in orig_upper or "SHOP NATURE" in orig_upper:
         tags.append("✓ Type")
-    if "TARGET" in orig_upper or "TARGET" in df_upper:
+    if "TARGET" in orig_upper:
         tags.append("✓ Target")
-    if "ALL" in orig_upper or "ALL" in df_upper:
+    if "ALL" in orig_upper:
         tags.append("✓ ALL")
     return " · ".join(tags) if tags else "僅含基本欄位"
 
@@ -207,7 +208,7 @@ if _pending_mode_boot and _pending_mode_boot in _ui_opts_boot:
     st.session_state["_selected_transfer_mode"] = _pending_mode_boot
     st.session_state["transfer_mode"] = _pending_mode_boot
     st.session_state["_editing_config"] = True
-_pending_notice_boot = st.session_state.pop("_pending_transfer_mode_notice", None)
+_pending_notice_boot = st.session_state.get("_pending_transfer_mode_notice")
 if _pending_notice_boot:
     st.session_state["_last_applied_notice"] = _pending_notice_boot
 
@@ -368,7 +369,7 @@ with tab_system:
                     f'    <span style="color:var(--text-muted);">｜ 留貨底線：{floor_body_label}{extra_seg}{prio_seg}</span>'
                     f'  </div>'
                     f'  <div class="context-bar__line2">'
-                    f'    來源檔案：<strong>{uploaded_filename}</strong>（{fmt_label} · {n_rows:,} 行 · {n_skus:,} SKU · {n_sites:,} 店舖）'
+                    f'    來源檔案：<strong>{html.escape(str(uploaded_filename))}</strong>（{fmt_label} · {n_rows:,} 行 · {n_skus:,} SKU · {n_sites:,} 店舖）'
                     f'  </div>'
                     f'</div>',
                     unsafe_allow_html=True,
@@ -456,7 +457,7 @@ with tab_system:
                     f'<div class="file-ready-bar">'
                     f'  <div class="file-ready-bar__top">'
                     f'    <span class="col-check-pill col-check-pill--ok">✓ 檔案已就緒</span>'
-                    f'    <strong>{uploaded_filename}</strong>'
+                    f'    <strong>{html.escape(str(uploaded_filename))}</strong>'
                     f'    <span style="color:var(--text-muted);font-size:0.80rem;">（{fmt_label}{footer_note}）</span>'
                     f'  </div>'
                     f'  <div class="file-ready-bar__meta">'
@@ -521,7 +522,7 @@ with tab_system:
 
             # 檢查 B2/B3 Type 欄位與套用 Turnday 保底
             missing_type_blocker = False
-            if mode_code in ["B2", "B2a", "B2L", "B2La", "B3", "B3a", "B3L", "B3La"]:
+            if mode_code in ["B2", "B2a", "B2L", "B2La", "B3", "B3a", "B3L", "B3La", "E1b"]:
                 has_type_column = any(col.upper() in ("TYPE", "SHOP NATURE") for col in original_columns)
                 if not has_type_column:
                     missing_type_blocker = True

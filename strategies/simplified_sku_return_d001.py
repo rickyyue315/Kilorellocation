@@ -67,6 +67,8 @@ class SimplifiedSKUReturnD001Strategy(BaseMatchStrategy):
                 is_d001_return=True, dest_priority_override=99,
             )
             recommendations.append(rec)
+            source['total_transferred'] = source.get('total_transferred', 0) + remaining
+            source['transferable_qty'] = max(source.get('transferable_qty', 0) - remaining, 0)
 
         self._log_match_stats(recommendations, temp_sources, [], article, mode)
         return recommendations

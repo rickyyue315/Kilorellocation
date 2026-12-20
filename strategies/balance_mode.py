@@ -44,14 +44,16 @@ def _find_d001_column(group_df: pd.DataFrame) -> Optional[str]:
 
 
 def get_d001_stock_level(group_df: pd.DataFrame) -> Optional[int]:
-    """回傳該 SKU 的 D001 存貨件數；檔案無 D001 欄位或全空時回傳 None。"""
-    col = _find_d001_column(group_df)
-    if col is None:
-        return None
-    values = pd.to_numeric(group_df[col], errors='coerce').dropna()
-    if values.empty:
-        return None
-    return int(values.max())
+    """回傳該 SKU 的 D001 存貨件數；優先 Net 欄，若全空則回退 Stock 欄；皆無或全空時回傳 None。"""
+    upper_map = {str(c).strip().upper(): c for c in group_df.columns}
+    for candidate in _D001_COLUMN_CANDIDATES:
+        col = upper_map.get(candidate.upper())
+        if col is None:
+            continue
+        values = pd.to_numeric(group_df[col], errors='coerce').dropna()
+        if not values.empty:
+            return int(values.max())
+    return None
 
 
 def is_d001_out_of_stock(group_df: pd.DataFrame) -> bool:

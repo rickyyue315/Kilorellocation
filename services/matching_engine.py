@@ -17,7 +17,8 @@
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from services.recommendation_factory import build_recommendation, apply_transfer
-from strategies.predicates import is_hd_to_hk_restricted
+from strategies.predicates import is_hd_to_hk_restricted, is_windy_om
+from config import D2_MAX_RECEIVE_SITES_PER_SOURCE
 
 
 def _clamp_target_qty(is_b_special: bool, is_d_family: bool, dest: Dict,
@@ -112,23 +113,21 @@ def can_transfer(logic, source: Dict, dest: Dict, mode: str, article: str,
     if dest.get('rp_type') == 'ND':
         return False
 
-    limit = max_receive_sites_per_source if max_receive_sites_per_source is not None else logic.b_special_max_receive_sites_per_source
+    limit = max_receive_sites_per_source
+    if limit is None and logic._is_b_special_mode(mode):
+        limit = logic.b_special_max_receive_sites_per_source
     if limit is not None:
         source_site = source.get('site')
         matched_sites = source_to_receive_sites.get(source_site, set())
         if dest.get('site') not in matched_sites and len(matched_sites) >= limit:
             return False
 
+    if is_hd_to_hk_restricted(source.get('site', ''), dest.get('site', '')):
+        return False
+
     is_cross_om = bool(source.get('om') and dest.get('om') and source.get('om') != dest.get('om'))
-    if is_cross_om:
-        if is_hd_to_hk_restricted(source.get('site', ''), dest.get('site', '')):
-            return False
-        if source.get('om') == 'Windy' and dest.get('om') != 'Windy':
-            return False
-    elif logic._is_b3_family_mode(mode):
-        if source.get('om') == 'Windy' and dest.get('om') != 'Windy':
-            return False
-        if is_hd_to_hk_restricted(source.get('site', ''), dest.get('site', '')):
+    if is_cross_om or logic._is_b3_family_mode(mode):
+        if is_windy_om(source.get('om')) and not is_windy_om(dest.get('om')):
             return False
 
     if logic._is_b_special_mode(mode) and str(source.get('store_type', '')).upper() == 'M':
@@ -272,73 +271,49 @@ def match_general_mode(logic, sources: List[Dict], destinations: List[Dict],
     transfer_sites = set()
     receive_sites = set()
     received_qty_by_site = {}
+    source_to_receive_sites: Dict[str, Set[str]] = {}
+    max_receive_limit: Optional[int] = None
+    if mode == logic.mode_d2 and getattr(logic, 'd2_site_limit_mode', 'unlimited') in ('2site_original', '2site_optimized'):
+        max_receive_limit = D2_MAX_RECEIVE_SITES_PER_SOURCE
 
     is_c_mode = (mode == logic.mode_c)
     is_c1_mode = (mode == logic.mode_c1)
     has_priority_dests = any(d.get('priority') == 0 for d in temp_destinations)
 
-    if has_priority_dests:
-        match_by_priority(logic, temp_sources, temp_destinations, recommendations,
-                          article, om, product_desc, 1, 0, transfer_sites, received_qty_by_site, mode,
-                          receive_sites=receive_sites)
-
-    if is_c_mode:
-        match_by_priority(logic, temp_sources, temp_destinations, recommendations,
-                          article, om, product_desc, 1, 1, transfer_sites, received_qty_by_site, mode, None, '重點補0',
-                          receive_sites=receive_sites)
-
-    match_by_priority(logic, temp_sources, temp_destinations, recommendations,
-                      article, om, product_desc, 1, 1, transfer_sites, received_qty_by_site, mode,
-                      receive_sites=receive_sites)
-
-    match_by_priority(logic, temp_sources, temp_destinations, recommendations,
-                      article, om, product_desc, 1, 2, transfer_sites, received_qty_by_site, mode,
-                      receive_sites=receive_sites)
+    def _run_round(src_p: int, dst_p: int, src_filter: Optional[str] = None, dst_filter: Optional[str] = None):
+        match_by_priority(
+            logic, temp_sources, temp_destinations, recommendations,
+            article, om, product_desc, src_p, dst_p,
+            transfer_sites, received_qty_by_site, mode,
+            src_filter, dst_filter,
+            receive_sites=receive_sites,
+            source_to_receive_sites=source_to_receive_sites,
+            max_receive_sites_per_source=max_receive_limit,
+        )
 
     if has_priority_dests:
-        match_by_priority(logic, temp_sources, temp_destinations, recommendations,
-                          article, om, product_desc, 2, 0, transfer_sites, received_qty_by_site, mode, 'RF過剩轉出',
-                          receive_sites=receive_sites)
-
+        _run_round(1, 0)
     if is_c_mode:
-        match_by_priority(logic, temp_sources, temp_destinations, recommendations,
-                          article, om, product_desc, 2, 1, transfer_sites, received_qty_by_site, mode, 'RF過剩轉出', '重點補0',
-                          receive_sites=receive_sites)
+        _run_round(1, 1, None, '重點補0')
+    _run_round(1, 1)
+    _run_round(1, 2)
 
+    if has_priority_dests:
+        _run_round(2, 0, 'RF過剩轉出')
+    if is_c_mode:
+        _run_round(2, 1, 'RF過剩轉出', '重點補0')
     if is_c1_mode:
-        match_by_priority(logic, temp_sources, temp_destinations, recommendations,
-                          article, om, product_desc, 2, 1, transfer_sites, received_qty_by_site, mode, 'RF過剩轉出', '重點補0',
-                          receive_sites=receive_sites)
-
-    match_by_priority(logic, temp_sources, temp_destinations, recommendations,
-                      article, om, product_desc, 2, 1, transfer_sites, received_qty_by_site, mode, 'RF過剩轉出',
-                      receive_sites=receive_sites)
-
-    match_by_priority(logic, temp_sources, temp_destinations, recommendations,
-                      article, om, product_desc, 2, 2, transfer_sites, received_qty_by_site, mode, 'RF過剩轉出',
-                      receive_sites=receive_sites)
+        _run_round(2, 1, 'RF過剩轉出', '重點補0')
+    _run_round(2, 1, 'RF過剩轉出')
+    _run_round(2, 2, 'RF過剩轉出')
 
     if has_priority_dests:
-        match_by_priority(logic, temp_sources, temp_destinations, recommendations,
-                          article, om, product_desc, 2, 0, transfer_sites, received_qty_by_site, mode, 'RF加強轉出',
-                          receive_sites=receive_sites)
-
+        _run_round(2, 0, 'RF加強轉出')
     if is_c_mode:
-        match_by_priority(logic, temp_sources, temp_destinations, recommendations,
-                          article, om, product_desc, 2, 1, transfer_sites, received_qty_by_site, mode, 'RF加強轉出', '重點補0',
-                          receive_sites=receive_sites)
-
+        _run_round(2, 1, 'RF加強轉出', '重點補0')
     if is_c1_mode:
-        match_by_priority(logic, temp_sources, temp_destinations, recommendations,
-                          article, om, product_desc, 2, 1, transfer_sites, received_qty_by_site, mode, 'RF加強轉出', '重點補0',
-                          receive_sites=receive_sites)
-
-    match_by_priority(logic, temp_sources, temp_destinations, recommendations,
-                      article, om, product_desc, 2, 1, transfer_sites, received_qty_by_site, mode, 'RF加強轉出',
-                      receive_sites=receive_sites)
-
-    match_by_priority(logic, temp_sources, temp_destinations, recommendations,
-                      article, om, product_desc, 2, 2, transfer_sites, received_qty_by_site, mode, 'RF加強轉出',
-                      receive_sites=receive_sites)
+        _run_round(2, 1, 'RF加強轉出', '重點補0')
+    _run_round(2, 1, 'RF加強轉出')
+    _run_round(2, 2, 'RF加強轉出')
 
     return recommendations

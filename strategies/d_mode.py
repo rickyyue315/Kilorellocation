@@ -68,5 +68,8 @@ def identify_destinations_d2_mode(group_df: pd.DataFrame, enable_2site_limit: bo
             destinations.append(make_dest(row, needed_qty, 2, '潛在缺貨補貨', target_qty,
                                            max_receive_qty=target_qty))
 
-    destinations.sort(key=lambda x: x['priority'])
+    destinations.sort(key=lambda x: (
+        x['priority'],
+        -(int(x.get('last_month_sold_qty', 0)) + int(x.get('mtd_sold_qty', 0))),
+    ))
     return destinations

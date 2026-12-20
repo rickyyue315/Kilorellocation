@@ -4,7 +4,7 @@
 
 import os
 
-VERSION = "v2.41.1"
+VERSION = "v2.41.2"
 
 # ── 執行環境偵測（Streamlit Community Cloud / 其他雲端容器 / 本機）──────
 
@@ -182,7 +182,7 @@ OPTIONAL_COLUMNS = [
 
 INTEGER_COLUMNS = [
     'SaSa Net Stock', 'Pending Received', 'Safety Stock',
-    'Last Month Sold Qty', 'MTD Sold Qty', 'MOQ',
+    'Last Month Sold Qty', 'MTD Sold Qty', 'Last 2 Month Sold Qty', 'MOQ',
 ]
 
 STRING_COLUMNS = ['OM', 'RP Type', 'Site']

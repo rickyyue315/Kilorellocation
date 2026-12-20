@@ -158,7 +158,8 @@ MODE_DEFS: List[ModeDef] = [
             cross_om_grouping=True,
             cross_om_matching=True,
             strategy_key='simplified_sku_return_d001',
-            source_method='_sources_simplified_sku'),
+            source_method='_sources_simplified_sku',
+            dest_method='_dests_simplified_sku_return_d001'),
     ModeDef("NST", "New Shop Target調貨",
             "僅Target門市可接收，RF轉出保留≥2件且上限75%庫存，庫存<3不轉出，可設定HD轉出選項及同一SKU轉出店數上限；目標可能未達100%",
             attr_name="mode_nst",
@@ -240,4 +241,4 @@ def get_source_filter_names() -> Set[str]:
 
 
 def get_codes_needing_column(col: str) -> Set[str]:
-    return {d.name for d in MODE_DEFS if col in d.required_columns}
+    return {d.code for d in MODE_DEFS if col in d.required_columns}

@@ -140,7 +140,7 @@ class TestDerivedQueries:
     def test_get_codes_needing_column(self):
         e_modes = get_codes_needing_column('ALL')
         assert len(e_modes) == 3
-        assert "強制轉出" in e_modes
+        assert e_modes == {"E1", "E1b", "E2"}
 
 
 class TestBackwardCompatModePy:

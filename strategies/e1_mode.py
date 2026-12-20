@@ -26,7 +26,8 @@ def identify_sources_e_mode(group_df: pd.DataFrame) -> List[Dict]:
         net_stock = int(row['SaSa Net Stock'])
         if net_stock > 0:
             sources.append(make_source(row, net_stock, 1, 'E模式強制轉出',
-                                        is_e_mode=True))
+                                        is_e_mode=True,
+                                        store_type=str(row.get('Type', '') or '').strip().upper()))
     sources.sort(key=lambda x: x['priority'])
     return sources
 
@@ -35,7 +36,7 @@ def identify_destinations_e_mode(group_df: pd.DataFrame, mode: str, mode_e1b: st
     destinations: List[Dict] = []
     rf_destinations = group_df[group_df['RP Type'] == 'RF']
     if 'Type' in rf_destinations.columns:
-        type_series = rf_destinations['Type'].astype(str).str.upper()
+        type_series = rf_destinations['Type'].astype(str).str.strip().str.upper()
     else:
         type_series = pd.Series("", index=rf_destinations.index)
 
@@ -60,7 +61,8 @@ def identify_destinations_e_mode(group_df: pd.DataFrame, mode: str, mode_e1b: st
                 priority, dest_type = 1, 'E模式接收'
 
             destinations.append(make_dest(row, int(needed_qty), priority, dest_type, max_can_receive,
-                                           max_receive_qty=max_can_receive))
+                                           max_receive_qty=max_can_receive,
+                                           store_type=type_series.loc[row.name]))
 
     if mode == mode_e1b:
         def e1b_sort_key(item: Dict) -> Tuple[int, int, int]:

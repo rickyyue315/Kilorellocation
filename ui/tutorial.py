@@ -474,8 +474,8 @@ def _render_cross_mode_essentials() -> None:
 
 
 def _render_quick_reference() -> None:
-    """10 大常見情境速查表 ＋ 8 大相近模式家族對照。"""
-    st.markdown("### ⚡ 10 大常見業務情境速查表")
+    """常見情境速查表 ＋ 相近模式家族對照。"""
+    st.markdown(f"### ⚡ {len(QUICK_SCENARIOS)} 大常見業務情境速查表")
     st.caption("快速對照日常營運場景與首選／次選模式。")
     st.dataframe(
         pd.DataFrame(QUICK_SCENARIOS),

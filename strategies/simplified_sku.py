@@ -7,7 +7,7 @@ from typing import Any, Dict, List, Optional, Set
 import pandas as pd
 
 from strategies.base import BaseMatchStrategy
-from strategies.predicates import validate_pair
+from strategies.predicates import validate_pair, is_hd_to_hk_restricted
 from services.recommendation_factory import build_recommendation, apply_transfer
 from services.matching_engine import prep_temp_lists
 from services.source_dest_factory import (
@@ -116,13 +116,15 @@ class SimplifiedSKUStrategy(BaseMatchStrategy):
 
         pending_sources = sorted(
             [s for s in temp_sources if s['transferable_qty'] >= 2],
-            key=lambda x: -x['transferable_qty']
+            key=lambda x: (x['priority'], -x['transferable_qty'])
         )
 
         for source in pending_sources:
             source_added_to_transfer = False
             for dest in temp_destinations:
                 if source['transferable_qty'] <= 0 or dest['needed_qty'] <= 0:
+                    continue
+                if is_hd_to_hk_restricted(source.get('site', ''), dest.get('site', '')):
                     continue
                 if not validate_pair(source, dest, transfer_sites, receive_sites,
                                      check_nd_receive=True,
@@ -139,7 +141,7 @@ class SimplifiedSKUStrategy(BaseMatchStrategy):
                     continue
 
                 transfer_qty = min(source['transferable_qty'], dest['needed_qty'], max_receive - current_received)
-                if transfer_qty <= 0:
+                if transfer_qty < 2:
                     continue
 
                 notes = _make_sku_note(source, dest, current_received, transfer_qty, mode)
@@ -183,6 +185,8 @@ class SimplifiedSKUStrategy(BaseMatchStrategy):
                 is_d001_return=True, dest_priority_override=99,
             )
             recommendations.append(rec)
+            source['total_transferred'] = source.get('total_transferred', 0) + remaining
+            source['transferable_qty'] = max(source.get('transferable_qty', 0) - remaining, 0)
 
         self._log_match_stats(recommendations, temp_sources, temp_destinations, article, mode)
         return recommendations

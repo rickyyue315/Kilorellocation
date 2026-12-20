@@ -17,7 +17,10 @@ def compute_transfer_statistics(recommendations: List[Dict[str, Any]]) -> Dict[s
     total_recommendations = len(recommendations)
     total_transfer_qty = sum(rec['Transfer Qty'] for rec in recommendations)
     unique_articles = len(set(rec['Article'] for rec in recommendations))
-    unique_oms = len(set(rec['Transfer OM'] for rec in recommendations))
+    unique_oms = len(
+        {rec['Transfer OM'] for rec in recommendations}
+        | {rec['Receive OM'] for rec in recommendations}
+    )
 
     article_stats = {}
     for rec in recommendations:
@@ -33,6 +36,7 @@ def compute_transfer_statistics(recommendations: List[Dict[str, Any]]) -> Dict[s
         article_stats[article]['total_qty'] += rec['Transfer Qty']
         article_stats[article]['count'] += 1
         article_stats[article]['oms'].add(rec['Transfer OM'])
+        article_stats[article]['oms'].add(rec['Receive OM'])
     for article in article_stats:
         article_stats[article]['om_count'] = len(article_stats[article]['oms'])
 
@@ -50,7 +54,8 @@ def compute_transfer_statistics(recommendations: List[Dict[str, Any]]) -> Dict[s
         if receive_om not in om_stats:
             om_stats[receive_om] = {'total_qty': 0, 'transfer_qty': 0, 'receive_qty': 0, 'count': 0, 'articles': set()}
         om_stats[receive_om]['receive_qty'] += rec['Transfer Qty']
-        om_stats[receive_om]['count'] += 1
+        if receive_om != transfer_om:
+            om_stats[receive_om]['count'] += 1
         om_stats[receive_om]['articles'].add(rec['Article'])
     for om in om_stats:
         om_stats[om]['article_count'] = len(om_stats[om]['articles'])

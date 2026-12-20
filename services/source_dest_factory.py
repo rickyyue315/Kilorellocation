@@ -9,11 +9,9 @@ import pandas as pd
 
 
 def safe_get_last2m(row) -> int:
-    if 'Last 2 Month Sold Qty' in row.index:
-        val = row['Last 2 Month Sold Qty']
-        return int(val) if pd.notna(val) else 0
-    val = row['Last Month Sold Qty']
-    return int(val) if pd.notna(val) else 0
+    val = row['Last 2 Month Sold Qty'] if 'Last 2 Month Sold Qty' in row.index else row['Last Month Sold Qty']
+    num = pd.to_numeric(val, errors='coerce')
+    return int(num) if pd.notna(num) else 0
 
 
 def make_source(row, transferable_qty: int, priority: int, source_type: str, **extra) -> Dict:

@@ -12,7 +12,7 @@ from typing import Any, Callable, Dict, List, Optional, Set
 import pandas as pd
 
 from strategies.base import BaseMatchStrategy
-from strategies.predicates import validate_pair
+from strategies.predicates import validate_pair, is_windy_om
 from services.recommendation_factory import build_recommendation, apply_transfer
 from services.matching_engine import prep_temp_lists
 from services.source_dest_factory import make_source, make_dest, compute_max_protected_sold
@@ -85,6 +85,8 @@ def identify_destinations_nst_mode(
 
         if pd.notna(target_value) and target_value > 0:
             target_qty = int(target_value)
+            if target_qty <= 0:
+                continue
             site_key = str(row['Site']).strip().upper()
             if site_key in seen_target_sites:
                 continue
@@ -152,7 +154,7 @@ class NewShopTargetStrategy(BaseMatchStrategy):
                     and dest_site.upper().startswith(('HA', 'HB', 'HC'))):
                 hd_penalty = 10
             windy_penalty = 0
-            if dest_om == 'Windy' and src.get('om') != 'Windy':
+            if is_windy_om(dest_om) and not is_windy_om(src.get('om')):
                 windy_penalty = 5
             if self._f_fulfill_small_first:
                 return (tier + hd_penalty + windy_penalty, -src.get('transferable_qty', 0))

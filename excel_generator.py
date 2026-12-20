@@ -6,6 +6,7 @@ Excel輸出模組 v2.27.0
 """
 
 import io
+import math
 import pandas as pd
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -21,6 +22,20 @@ from services.statistics import (
 
 # 設定日誌
 logger = logging.getLogger(__name__)
+
+
+def _safe_excel_val(val):
+    """避免 NaN/Inf 導致 xlsxwriter write() 拋出 TypeError。"""
+    if val is None:
+        return ''
+    if isinstance(val, float) and (math.isnan(val) or math.isinf(val)):
+        return ''
+    try:
+        if pd.isna(val):
+            return ''
+    except (TypeError, ValueError):
+        pass
+    return val
 
 # 調貨建議工作表統一欄位順序（全模式適用）
 EXCEL_COLUMN_ORDER: List[str] = [
@@ -306,12 +321,12 @@ class ExcelGenerator:
         article_stats = statistics.get('article_stats', {})
         for article, stats in article_stats.items():
             row += 1
-            worksheet.write(f'A{row}', stats.get('brand', ''), data_format)
-            worksheet.write(f'B{row}', article, data_format)
-            worksheet.write(f'C{row}', stats.get('product_desc', ''), data_format)
-            worksheet.write(f'D{row}', stats['total_qty'], data_format)
-            worksheet.write(f'E{row}', stats['count'], data_format)
-            worksheet.write(f'F{row}', stats['om_count'], data_format)
+            worksheet.write(f'A{row}', _safe_excel_val(stats.get('brand', '')), data_format)
+            worksheet.write(f'B{row}', _safe_excel_val(article), data_format)
+            worksheet.write(f'C{row}', _safe_excel_val(stats.get('product_desc', '')), data_format)
+            worksheet.write(f'D{row}', _safe_excel_val(stats['total_qty']), data_format)
+            worksheet.write(f'E{row}', _safe_excel_val(stats['count']), data_format)
+            worksheet.write(f'F{row}', _safe_excel_val(stats['om_count']), data_format)
         
         # 空白行
         row += 2
@@ -507,11 +522,11 @@ class ExcelGenerator:
         for entry in details:
             is_ok = entry['gap'] <= 0
             fmt = ok_fmt if is_ok else fail_fmt
-            worksheet.write(row, 0, entry.get('brand', ''), data_fmt)
-            worksheet.write(row, 1, entry.get('article', ''), data_fmt)
-            worksheet.write(row, 2, entry.get('product_desc', ''), data_fmt)
-            worksheet.write(row, 3, entry.get('receive_om', ''), data_fmt)
-            worksheet.write(row, 4, entry.get('receive_site', ''), data_fmt)
+            worksheet.write(row, 0, _safe_excel_val(entry.get('brand', '')), data_fmt)
+            worksheet.write(row, 1, _safe_excel_val(entry.get('article', '')), data_fmt)
+            worksheet.write(row, 2, _safe_excel_val(entry.get('product_desc', '')), data_fmt)
+            worksheet.write(row, 3, _safe_excel_val(entry.get('receive_om', '')), data_fmt)
+            worksheet.write(row, 4, _safe_excel_val(entry.get('receive_site', '')), data_fmt)
             worksheet.write(row, 5, entry['target_qty'], data_fmt)
             worksheet.write(row, 6, entry['actual_received'], data_fmt)
             worksheet.write(row, 7, entry['gap'], fmt)
@@ -599,9 +614,9 @@ class ExcelGenerator:
                 worksheet.write(row, col, h, header_fmt)
             row += 1
             for entry in art_summary:
-                worksheet.write(row, 0, entry.get('brand', ''), data_fmt)
-                worksheet.write(row, 1, entry.get('article', ''), data_fmt)
-                worksheet.write(row, 2, entry.get('product_desc', ''), data_fmt)
+                worksheet.write(row, 0, _safe_excel_val(entry.get('brand', '')), data_fmt)
+                worksheet.write(row, 1, _safe_excel_val(entry.get('article', '')), data_fmt)
+                worksheet.write(row, 2, _safe_excel_val(entry.get('product_desc', '')), data_fmt)
                 worksheet.write(row, 3, entry['total_nd_sites'], data_fmt)
                 worksheet.write(row, 4, entry['not_fully_cleared_site_count'], data_fmt)
                 worksheet.write(row, 5, entry['total_remaining_qty'], data_fmt)
@@ -620,11 +635,11 @@ class ExcelGenerator:
         for entry in details:
             is_ok = entry['is_fully_cleared']
             fmt = ok_fmt if is_ok else fail_fmt
-            worksheet.write(row, 0, entry.get('brand', ''), data_fmt)
-            worksheet.write(row, 1, entry.get('article', ''), data_fmt)
-            worksheet.write(row, 2, entry.get('product_desc', ''), data_fmt)
-            worksheet.write(row, 3, entry.get('transfer_om', ''), data_fmt)
-            worksheet.write(row, 4, entry.get('transfer_site', ''), data_fmt)
+            worksheet.write(row, 0, _safe_excel_val(entry.get('brand', '')), data_fmt)
+            worksheet.write(row, 1, _safe_excel_val(entry.get('article', '')), data_fmt)
+            worksheet.write(row, 2, _safe_excel_val(entry.get('product_desc', '')), data_fmt)
+            worksheet.write(row, 3, _safe_excel_val(entry.get('transfer_om', '')), data_fmt)
+            worksheet.write(row, 4, _safe_excel_val(entry.get('transfer_site', '')), data_fmt)
             worksheet.write(row, 5, entry['original_stock'], data_fmt)
             worksheet.write(row, 6, entry['total_transferred_qty'], data_fmt)
             worksheet.write(row, 7, entry['after_transfer_stock'], fmt)

@@ -68,7 +68,10 @@ def apply_turnday_floor(df: pd.DataFrame, as_of_date: date, days: int) -> pd.Dat
     daily_rate = effective_sold / coverage_days
     result['Daily Sold Rate'] = daily_rate.round(2)
 
-    turnday_stock = (daily_rate * days).apply(math.ceil).astype(int)
+    turnday_stock = effective_sold.map(
+        lambda s: ((int(s) * days + coverage_days - 1) // coverage_days) if s > 0 and float(s).is_integer()
+        else (math.ceil((float(s) * days) / coverage_days) if s > 0 else 0)
+    ).astype(int)
     result['Safety Stock'] = turnday_stock
 
     logger.info(

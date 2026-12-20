@@ -46,6 +46,7 @@ class E2ModeStrategy(BaseMatchStrategy):
         mode: str,
         om: Optional[str] = None,
         group_df: Optional[pd.DataFrame] = None,
+        snapshot: Optional[Any] = None,
     ) -> List[Dict[str, Any]]:
         from services.recommendation_factory import build_recommendation, apply_transfer
 
@@ -71,13 +72,15 @@ class E2ModeStrategy(BaseMatchStrategy):
                 build_recommendation, apply_transfer,
             )
 
-        # Phase 3: C 模式回退
-        if group_df is not None:
+        # Phase 3: C 模式回退（僅於本 SKU 有 ALL 標記來源時啟動）
+        if group_df is not None and e_mode_source_oms:
             self._phase3_c_fallback(
                 group_df, temp_destinations, e_mode_source_oms,
                 transfer_sites, receive_sites, received_qty_by_site,
+                source_to_receive_sites, max_recv,
                 recommendations, article, product_desc,
                 build_recommendation, apply_transfer,
+                snapshot=snapshot,
             )
 
         self._log_match_stats(recommendations, temp_sources, temp_destinations, article, mode)
@@ -105,7 +108,9 @@ class E2ModeStrategy(BaseMatchStrategy):
             for dest in candidate_dests:
                 if source['transferable_qty'] <= 0 or dest['needed_qty'] <= 0:
                     continue
-                if not validate_pair(source, dest, transfer_sites,
+                if is_hd_to_hk_restricted(source.get('site', ''), dest.get('site', '')):
+                    continue
+                if not validate_pair(source, dest, transfer_sites, receive_sites,
                                      check_nd_receive=True,
                                      check_source_in_receive_sites=True,
                                      cross_om=(source['om'] != dest['om']),
@@ -129,6 +134,7 @@ class E2ModeStrategy(BaseMatchStrategy):
 
                 apply_transfer(source, dest, transfer_qty, received_qty_by_site, receive_site_key, current_received)
                 receive_sites.add(dest['site'])
+                source_to_receive_sites.setdefault(source['site'], set()).add(dest['site'])
 
                 matched = source_to_receive_sites.setdefault(source['site'], set())
                 matched.add(dest['site'])
@@ -140,34 +146,39 @@ class E2ModeStrategy(BaseMatchStrategy):
         self,
         group_df, temp_destinations, e_mode_source_oms,
         transfer_sites, receive_sites, received_qty_by_site,
+        source_to_receive_sites, max_receive_sites_per_source,
         recommendations, article, product_desc,
         build_recommendation, apply_transfer,
+        snapshot=None,
     ):
-        non_e_mode_receiving_sites = set([d['site'] for d in temp_destinations
-                                           if d['om'] not in e_mode_source_oms and d['needed_qty'] > 0])
+        non_e_mode_receiving_sites = set([
+            str(d['site']).strip().upper() for d in temp_destinations
+            if d['om'] not in e_mode_source_oms and d['needed_qty'] > 0
+        ])
 
         unfulfilled_dests = [d for d in temp_destinations
                              if d['needed_qty'] > 0
                              and d['om'] not in e_mode_source_oms
-                             and d['site'] not in transfer_sites]
+                             and str(d['site']).strip().upper() not in transfer_sites]
 
         if not unfulfilled_dests:
             return
 
         c_mode_sources = []
         for _, row in group_df[(group_df['RP Type'] == 'RF')].iterrows():
+            site_key = str(row['Site']).strip().upper()
             if row['OM'] in e_mode_source_oms:
                 continue
-            if row['Site'] in transfer_sites:
+            if site_key in transfer_sites:
                 continue
             # receive_sites: Phase 1/2 中已接收貨物的站點（已滿足需求）
-            if row['Site'] in receive_sites:
+            if site_key in receive_sites:
                 continue
             # non_e_mode_receiving_sites: 非 E 模式 OM 中仍有需求的站點（待接收）
             # 避免同一站點既做 C 模式轉出源又做接收端
-            if row['Site'] in non_e_mode_receiving_sites:
+            if site_key in non_e_mode_receiving_sites:
                 continue
-            if self._priority_sites and str(row['Site']).strip().upper() in self._priority_sites:
+            if self._priority_sites and site_key in self._priority_sites:
                 continue
 
             total_available = int(row['SaSa Net Stock']) + int(row['Pending Received'])
@@ -187,16 +198,27 @@ class E2ModeStrategy(BaseMatchStrategy):
 
                 ratio_cap = int(total_available * C_MODE_PERCENTAGE_CAP)
                 abs_cap = self._c1_ceiling
-                capped_ratio = max(ratio_cap, 0)
-                raw_upper = min(capped_ratio, abs_cap) if capped_ratio > 0 else abs_cap
+                raw_upper = min(max(ratio_cap, 1), abs_cap)
                 upper_limit = max(1, raw_upper)
 
                 actual_transferable = min(base_transferable, upper_limit, int(row['SaSa Net Stock']))
                 if actual_transferable > 0:
                     remaining_stock = int(row['SaSa Net Stock']) - actual_transferable
                     source_type = 'RF過剩轉出(C模式回退)' if remaining_stock >= safety_stock else 'RF加強轉出(C模式回退)'
-                    c_mode_sources.append(_make_source(row, actual_transferable, 2, source_type,
-                                                        total_transferred=0))
+                    src_obj = _make_source(row, actual_transferable, 2, source_type, total_transferred=0)
+                    c_mode_sources.append(src_obj)
+                    if snapshot is not None:
+                        snapshot.sources.append({
+                            'site': str(src_obj['site']).strip().upper(),
+                            'om': src_obj['om'],
+                            'article': article,
+                            'mode': snapshot.mode,
+                            'transferable_qty': int(src_obj.get('transferable_qty', 0)),
+                            'original_stock': int(src_obj.get('original_stock', 0)),
+                            'source_type': src_obj.get('source_type', ''),
+                            'priority': int(src_obj.get('priority', 2)),
+                            'safety_stock': int(src_obj.get('safety_stock', 0)),
+                        })
 
         for source in c_mode_sources:
             if source['transferable_qty'] <= 0:
@@ -206,10 +228,14 @@ class E2ModeStrategy(BaseMatchStrategy):
             for dest in unfulfilled_dests:
                 if dest['needed_qty'] <= 0:
                     continue
+                if is_hd_to_hk_restricted(source.get('site', ''), dest.get('site', '')):
+                    continue
                 if not validate_pair(source, dest, transfer_sites, receive_sites,
                                      check_nd_receive=True,
                                      check_source_in_receive_sites=True,
-                                     cross_om=(source['om'] != dest['om'])):
+                                     cross_om=(source['om'] != dest['om']),
+                                     source_to_receive_sites=source_to_receive_sites,
+                                     max_receive_sites_per_source=max_receive_sites_per_source):
                     continue
 
                 receive_site_key = f"{dest['site']}_{article}"
@@ -232,6 +258,7 @@ class E2ModeStrategy(BaseMatchStrategy):
                 recommendations.append(rec)
                 apply_transfer(source, dest, transfer_qty, received_qty_by_site, receive_site_key, current_received)
                 receive_sites.add(dest['site'])
+                source_to_receive_sites.setdefault(source['site'], set()).add(dest['site'])
 
                 if source['transferable_qty'] <= 0:
                     break

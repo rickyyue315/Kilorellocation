@@ -142,7 +142,7 @@ def _render_column_check_pills(
             pills.append('<span class="col-check-pill col-check-pill--missing">✗ 缺少 Type 欄位（請確認 Excel）</span>')
 
     if mode_code in ("E1", "E1b", "E2"):
-        has_all = "ALL" in df_upper or "ALL" in orig_upper
+        has_all = ("ALL" in orig_upper) if original_columns is not None else ("ALL" in df_upper)
         all_count = 0
         if has_all and df is not None:
             for col in df.columns:
@@ -158,7 +158,7 @@ def _render_column_check_pills(
             pills.append('<span class="col-check-pill col-check-pill--missing">✗ 缺少 ALL 欄位</span>')
 
     if mode_code in ("F", "F2", "F3", "NST"):
-        has_target = "TARGET" in df_upper or "TARGET" in orig_upper
+        has_target = ("TARGET" in orig_upper) if original_columns is not None else ("TARGET" in df_upper)
         target_count = 0
         if has_target and df is not None:
             for col in df.columns:
@@ -329,10 +329,12 @@ def render_step2_mode_and_config(
             '</div>',
             unsafe_allow_html=True,
         )
+        _floor_opts = ["Safety Stock（現行版本）", "Turnday（日均銷量×日數）"]
+        if "floor_body_option" not in st.session_state or st.session_state["floor_body_option"] not in _floor_opts:
+            st.session_state["floor_body_option"] = _floor_opts[0]
         floor_body_option = st.radio(
             "留貨底線（保底主體）",
-            ["Safety Stock（現行版本）", "Turnday（日均銷量×日數）"],
-            index=0,
+            _floor_opts,
             key="floor_body_option",
             label_visibility="collapsed",
             help="決定系統如何計算每間店舖最少須保留的存貨量；超出此底線的存貨方可調出。",
@@ -347,19 +349,21 @@ def render_step2_mode_and_config(
             )
             t_col1, t_col2 = st.columns(2)
             with t_col1:
+                if "turnday_days" not in st.session_state:
+                    st.session_state["turnday_days"] = TURNDAY_DEFAULT_DAYS
                 turnday_days = st.number_input(
                     "留貨日數（日）",
                     min_value=TURNDAY_MIN_DAYS,
                     max_value=TURNDAY_MAX_DAYS,
-                    value=TURNDAY_DEFAULT_DAYS,
                     step=1,
                     key="turnday_days",
                     help="例如填寫 14，即每間店舖最少保留足夠 14 日銷售的存貨量。",
                 )
             with t_col2:
+                if "mtd_as_of_date" not in st.session_state:
+                    st.session_state["mtd_as_of_date"] = (datetime.now() - timedelta(days=1)).date()
                 mtd_as_of_date = st.date_input(
                     "銷量數據截止日期（MTD）",
-                    value=(datetime.now() - timedelta(days=1)).date(),
                     key="mtd_as_of_date",
                     help="請填寫 Excel 內本月累計銷量（MTD）所涵蓋的截止日期（一般為昨日 T-1），供系統計算日均銷量。",
                 )
@@ -391,10 +395,12 @@ def render_step2_mode_and_config(
 
         if mode_code in get_receive_limit_codes():
             has_mode_params = True
+            _b_limit_opts = ["優先 1 間", "最多 2 間", "不限制"]
+            if "b_special_receive_site_limit_option" not in st.session_state or st.session_state["b_special_receive_site_limit_option"] not in _b_limit_opts:
+                st.session_state["b_special_receive_site_limit_option"] = _b_limit_opts[1]
             b_special_receive_site_limit_option = st.radio(
                 "單一出貨店舖最多配對的接收店舖數目",
-                ["優先 1 間", "最多 2 間", "不限制"],
-                index=1,
+                _b_limit_opts,
                 horizontal=True,
                 key="b_special_receive_site_limit_option",
                 help="控制同一 SKU 下，每間出貨店舖最多拆分予多少間接收店舖，減少分店執貨及包裝次數。",
@@ -410,10 +416,12 @@ def render_step2_mode_and_config(
         f2_allow_hd_transfer = False
         if mode_code in ("F2", "F3", "NST"):
             has_mode_params = True
+            _f2_hd_opts = ["HD 不能轉出（預設）", "HD 可轉出（最後優先）"]
+            if "f2_hd_transfer_option" not in st.session_state or st.session_state["f2_hd_transfer_option"] not in _f2_hd_opts:
+                st.session_state["f2_hd_transfer_option"] = _f2_hd_opts[0]
             f2_hd_option = st.radio(
                 "HD 分區店舖可否跨區調貨至 HA / HB / HC 分區？",
-                ["HD 不能轉出（預設）", "HD 可轉出（最後優先）"],
-                index=0,
+                _f2_hd_opts,
                 horizontal=True,
                 key="f2_hd_transfer_option",
                 help="決定 HD 分區的多餘存貨能否跨區支援 HA / HB / HC 目標店舖。",
@@ -427,9 +435,10 @@ def render_step2_mode_and_config(
         f_fulfill_small_first = False
         if mode_code in ("F", "F2", "F3", "NST"):
             has_mode_params = True
+            if "f_fulfill_small_first" not in st.session_state:
+                st.session_state["f_fulfill_small_first"] = False
             f_fulfill_small_first = st.checkbox(
                 "優先滿足需求較小的目標店舖（小型目標優先）",
-                value=False,
                 key="f_fulfill_small_first",
                 help="預設先滿足需求量最大的目標店舖；勾選後會優先補齊需求較小的店舖，提高達標店舖數目。",
             )
@@ -439,10 +448,12 @@ def render_step2_mode_and_config(
         nst_max_source_shops = None
         if mode_code == "NST":
             has_mode_params = True
+            _nst_opts = ["10 間", "20 間", "不限制"]
+            if "nst_shop_limit_option" not in st.session_state or st.session_state["nst_shop_limit_option"] not in _nst_opts:
+                st.session_state["nst_shop_limit_option"] = _nst_opts[2]
             nst_shop_limit_option = st.radio(
                 "同一 SKU 最多由多少間店舖調出？",
-                ["10 間", "20 間", "不限制"],
-                index=2,
+                _nst_opts,
                 horizontal=True,
                 key="nst_shop_limit_option",
             )
@@ -456,10 +467,12 @@ def render_step2_mode_and_config(
 
         if mode_code == "精簡SKU(限同OM)":
             has_mode_params = True
+            _sku_ret_opts = ["退回 D001（預設）", "不退 D001（留在店舖）"]
+            if "sku_return_d001_option" not in st.session_state or st.session_state["sku_return_d001_option"] not in _sku_ret_opts:
+                st.session_state["sku_return_d001_option"] = _sku_ret_opts[0]
             sku_return_option = st.radio(
                 "店舖間配對後如尚有剩餘存貨，應如何處理？",
-                ["退回 D001（預設）", "不退 D001（留在店舖）"],
-                index=0,
+                _sku_ret_opts,
                 horizontal=True,
                 key="sku_return_d001_option",
             )
@@ -471,10 +484,12 @@ def render_step2_mode_and_config(
         d2_site_limit_mode = "unlimited"
         if mode_code == "D2":
             has_mode_params = True
+            _d2_opts = ["不限店舖數量（原有設定）", "限制2間店舖接收（原有設定）", "限制2間店舖接收（優化版）"]
+            if "d2_site_limit_option" not in st.session_state or st.session_state["d2_site_limit_option"] not in _d2_opts:
+                st.session_state["d2_site_limit_option"] = _d2_opts[0]
             d2_option = st.radio(
                 "每間清貨店舖最多配對的接收店舖數目",
-                ["不限店舖數量（原有設定）", "限制2間店舖接收（原有設定）", "限制2間店舖接收（優化版）"],
-                index=0,
+                _d2_opts,
                 key="d2_site_limit_option",
             )
             st.caption("💡 如欲減少清貨店舖的打包箱數，可選「限制 2 間」；「優化版」會將每店接收量放大至 2 倍以維持總清貨量。")
@@ -489,9 +504,11 @@ def render_step2_mode_and_config(
         c1_ceiling = 3
         if mode_code == "C1":
             has_mode_params = True
+            if "c1_threshold" not in st.session_state:
+                st.session_state["c1_threshold"] = 1
             c1_threshold = st.number_input(
                 "補貨門檻 N（僅補給「現貨＋在途 ≤ N 件」的店舖）",
-                min_value=0, max_value=100, value=1, step=1,
+                min_value=0, max_value=100, step=1,
                 key="c1_threshold",
                 help="預設為 1（補給總庫存 0 或 1 件的店舖）；如設為 0，則只補救完全零庫存店舖。",
             )
@@ -500,9 +517,11 @@ def render_step2_mode_and_config(
 
         if mode_code in ("C", "C1", "C2"):
             has_mode_params = True
+            if "c1_ceiling" not in st.session_state:
+                st.session_state["c1_ceiling"] = 3
             c1_ceiling = st.slider(
                 "每間出貨店舖單次轉出上限（件）",
-                min_value=3, max_value=10, value=3, step=1,
+                min_value=3, max_value=10, step=1,
                 key="c1_ceiling",
                 help="提高上限可由少數高存貨店舖集中調出較多件數，減少涉及出貨的店舖總數。",
             )
@@ -513,9 +532,11 @@ def render_step2_mode_and_config(
         balance_limit = BALANCE_LIMIT_DEFAULT
         if mode_code == "BAL":
             has_mode_params = True
+            if "balance_limit" not in st.session_state:
+                st.session_state["balance_limit"] = BALANCE_LIMIT_DEFAULT
             balance_limit = st.number_input(
                 "存貨上限 N（現貨＋在途少於 N 件才有需求；預設 10 件）",
-                min_value=1, max_value=100, value=BALANCE_LIMIT_DEFAULT, step=1,
+                min_value=1, max_value=100, step=1,
                 key="balance_limit",
                 help="總存貨（現貨＋在途）達 N 件或以上的店舖不會有需求，即使高銷量；總存貨高於 N 件的超額部分可轉出，ND 淨存貨全數轉出。",
             )

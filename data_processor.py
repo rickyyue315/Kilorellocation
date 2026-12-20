@@ -31,6 +31,11 @@ def _load_store_data():
 
 
 DEFAULT_STORE_DATA = _load_store_data()
+_CANONICAL_OM_MAP = {
+    v['om'].strip().upper(): v['om'].strip()
+    for v in DEFAULT_STORE_DATA.values()
+    if v.get('om')
+}
 
 class DataProcessor:
     """數據預處理類 v2.10.0"""
@@ -49,6 +54,7 @@ class DataProcessor:
         }
         self._footer_rows_removed = 0
         self._source_format = 'standard'
+        self._raw_original_columns: List[str] = []
 
     @staticmethod
     def strip_trailing_summary_and_footer(df: pd.DataFrame) -> Tuple[pd.DataFrame, int]:
@@ -269,7 +275,9 @@ class DataProcessor:
         # 只在 OM 欄位為空或 NaN 時填充
         if 'OM' not in df_filled.columns:
             df_filled['OM'] = ''
-        om_empty_mask = df_filled['OM'].isna() | (df_filled['OM'].astype(str).str.strip() == '')
+        else:
+            df_filled['OM'] = df_filled['OM'].fillna('').astype(str)
+        om_empty_mask = df_filled['OM'].str.strip() == ''
         if om_empty_mask.any():
             default_om_series = sites_upper.map(site_to_om)   # NaN 表示找不到
             fill_mask = om_empty_mask & default_om_series.notna()
@@ -280,7 +288,9 @@ class DataProcessor:
         # 只在 Type 欄位為空或 NaN 時填充
         if 'Type' not in df_filled.columns:
             df_filled['Type'] = ''
-        type_empty_mask = df_filled['Type'].isna() | (df_filled['Type'].astype(str).str.strip() == '')
+        else:
+            df_filled['Type'] = df_filled['Type'].fillna('').astype(str)
+        type_empty_mask = df_filled['Type'].str.strip() == ''
         if type_empty_mask.any():
             default_type_series = sites_upper.map(site_to_type)   # NaN 表示找不到
             fill_mask = type_empty_mask & default_type_series.notna()
@@ -312,11 +322,15 @@ class DataProcessor:
             try:
                 df = pd.read_excel(file_path_or_buffer, dtype=dtype_dict, engine='calamine')
             except Exception:
+                if hasattr(file_path_or_buffer, 'seek'):
+                    file_path_or_buffer.seek(0)
                 df = pd.read_excel(file_path_or_buffer, dtype=dtype_dict)
 
             # 全部模式共用：剔除表格尾部的 Total 合計列與 Applied filters 註腳（以 Column A 判定，不依賴第一欄標題）
             df, removed_footer_rows = self.strip_trailing_summary_and_footer(df)
             self._footer_rows_removed = removed_footer_rows
+            # 在自動建立合成欄位前，保留上載檔案的真實原始欄名（供 UI 欄位偵測與缺欄阻擋器使用）
+            self._raw_original_columns = [str(c) for c in df.columns]
 
             # 自動偵測 I14 格式並轉換為系統標準欄位
             if self._is_i14_format(df):
@@ -335,62 +349,44 @@ class DataProcessor:
                     raise ValueError(f"Article欄位包含無效值（須為1-12位純數字），共 {bad_count} 筆。範例: {list(invalid_articles[:5])}")
                 df['Article'] = df['Article'].str.zfill(12)
             
+            def _normalize_optional_col(frame: pd.DataFrame, target_name: str, match_fn, missing_default, log_found: str, log_missing: str):
+                matched = [col for col in frame.columns if match_fn(str(col))]
+                if matched:
+                    canonical = target_name if target_name in matched else matched[0]
+                    drop_cols = [col for col in matched if col != canonical]
+                    if drop_cols:
+                        frame = frame.drop(columns=drop_cols)
+                    if canonical != target_name:
+                        frame = frame.rename(columns={canonical: target_name})
+                    logger.info(log_found)
+                else:
+                    frame[target_name] = missing_default
+                    logger.info(log_missing)
+                return frame
+
             # 處理*ALL*欄位：無論大小寫，都轉換為標準化的'ALL'欄位
-            all_column_names = [col for col in df.columns if col.upper() == 'ALL']
-            if all_column_names:
-                # 優先保留已命名為 'ALL' 的欄位；若無則取第一個改名
-                canonical = 'ALL' if 'ALL' in all_column_names else all_column_names[0]
-                rename_map = {col: 'ALL' for col in all_column_names if col != 'ALL'}
-                if rename_map:
-                    df = df.rename(columns=rename_map)
-                # 移除重複欄位（若有多個原始 ALL 欄位）
-                duplicate_cols = [col for col in df.columns if col == 'ALL']
-                if len(duplicate_cols) > 1:
-                    df = df.loc[:, ~df.columns.duplicated(keep='first')]
-                logger.info("找到*ALL*欄位用於E1/E2模式")
-            else:
-                # 創建空的ALL欄位，用於後續邏輯判斷
-                df['ALL'] = ""
-                logger.info("未找到*ALL*欄位，自動創建空欄位")
+            df = _normalize_optional_col(
+                df, 'ALL', lambda s: s.upper() == 'ALL', "",
+                "找到*ALL*欄位用於E1/E2模式", "未找到*ALL*欄位，自動創建空欄位",
+            )
 
             # 處理Target欄位：無論大小寫，都轉換為標準化的'Target'欄位
-            target_column_names = [col for col in df.columns if col.upper() == 'TARGET']
-            if target_column_names:
-                for col in target_column_names:
-                    if col != 'Target':
-                        df['Target'] = df[col]
-                        df = df.drop(columns=[col])
-                logger.info("找到Target欄位用於F模式")
-            else:
-                df['Target'] = ""
-                logger.info("未找到Target欄位，自動創建空欄位")
+            df = _normalize_optional_col(
+                df, 'Target', lambda s: s.upper() == 'TARGET', "",
+                "找到Target欄位用於F模式", "未找到Target欄位，自動創建空欄位",
+            )
 
             # 處理Type欄位：無論大小寫，都轉換為標準化的'Type'欄位
-            type_column_names = [col for col in df.columns if col.upper() == 'TYPE']
-            if type_column_names:
-                for col in type_column_names:
-                    if col != 'Type':
-                        df['Type'] = df[col]
-                        df = df.drop(columns=[col])
-                logger.info("找到Type欄位用於附加B模式")
-            else:
-                df['Type'] = ""
-                logger.info("未找到Type欄位，自動創建空欄位")
-            
+            df = _normalize_optional_col(
+                df, 'Type', lambda s: s.upper() == 'TYPE', "",
+                "找到Type欄位用於附加B模式", "未找到Type欄位，自動創建空欄位",
+            )
+
             # 處理Supply source欄位：無論大小寫，都轉換為標準化的'Supply source'欄位
-            supply_source_cols = [col for col in df.columns if col.upper().replace(' ', '') == 'SUPPLYSOURCE']
-            if supply_source_cols:
-                canonical = 'Supply source' if 'Supply source' in supply_source_cols else supply_source_cols[0]
-                rename_map = {col: 'Supply source' for col in supply_source_cols if col != 'Supply source'}
-                if rename_map:
-                    df = df.rename(columns=rename_map)
-                duplicate_cols = [col for col in df.columns if col == 'Supply source']
-                if len(duplicate_cols) > 1:
-                    df = df.loc[:, ~df.columns.duplicated(keep='first')]
-                logger.info("找到Supply source欄位")
-            else:
-                df['Supply source'] = None
-                logger.info("未找到Supply source欄位，自動創建空欄位")
+            df = _normalize_optional_col(
+                df, 'Supply source', lambda s: s.upper().replace(' ', '') == 'SUPPLYSOURCE', None,
+                "找到Supply source欄位", "未找到Supply source欄位，自動創建空欄位",
+            )
 
             # 處理商品描述欄位
             if 'Article Description' not in df.columns and 'Article Long Text (60 Chars)' in df.columns:
@@ -399,6 +395,7 @@ class DataProcessor:
             elif 'Article Description' not in df.columns and 'Article Long Text (60 Chars)' not in df.columns:
                 df['Article Description'] = "N/A"
                 logger.warning("未找到商品描述欄位，設定為'N/A'")
+            df['Article Description'] = df['Article Description'].fillna('').astype(str).str.strip()
             
             logger.info(f"成功讀取Excel檔案，共有 {len(df)} 行數據")
             return df
@@ -419,8 +416,8 @@ class DataProcessor:
         """
         missing_columns = set(self.required_columns) - set(df.columns)
         if missing_columns:
-            available_columns = ", ".join(sorted(df.columns))
-            missing_str = ", ".join(sorted(missing_columns))
+            available_columns = ", ".join(str(c) for c in sorted(df.columns, key=str))
+            missing_str = ", ".join(sorted(missing_columns, key=str))
             error_msg = f"缺少必需欄位: {missing_str}\n現有欄位: {available_columns}"
             logger.error(error_msg)
             return False
@@ -447,8 +444,8 @@ class DataProcessor:
         if not (file_name.endswith('.xlsx') or file_name.endswith('.xls')):
             return False, "檔案格式不正確，請上載.xlsx或.xls格式的Excel檔案"
         
-        # 檢查檔案大小（本機 50MB；雲端容器採較保守上限，見 config.MAX_UPLOAD_MB）
-        if hasattr(uploaded_file, 'size') and uploaded_file.size > FILE_SIZE_LIMIT_BYTES:
+        # 檢查檔案大小（本機 50MB；雲端容器採較保守上限，0 = 停用限制，見 config.MAX_UPLOAD_MB）
+        if FILE_SIZE_LIMIT_BYTES > 0 and hasattr(uploaded_file, 'size') and uploaded_file.size > FILE_SIZE_LIMIT_BYTES:
             return False, f"檔案大小超過限制（最大 {MAX_UPLOAD_MB}MB）"
         
         return True, ""
@@ -479,6 +476,12 @@ class DataProcessor:
             if col in df_processed.columns:
                 # 填充空值為空字符串，並去除前後空白
                 df_processed[col] = df_processed[col].fillna("").astype(str).str.strip()
+        if 'Site' in df_processed.columns:
+            df_processed['Site'] = df_processed['Site'].str.upper()
+        if 'OM' in df_processed.columns:
+            df_processed['OM'] = df_processed['OM'].map(
+                lambda v: _CANONICAL_OM_MAP.get(v.upper(), v) if isinstance(v, str) and v else v
+            )
         
         # 驗證RP Type欄位值（大小寫不敏感，先正規化再檢查）
         if 'RP Type' in df_processed.columns:
@@ -551,12 +554,14 @@ class DataProcessor:
         """
         df_processed = df
         
-        # 添加Notes欄位（如果不存在）
+        # 添加Notes欄位（如果不存在）並確保為字串型別（避免原檔空白欄讀成 float64 NaN）
         if 'Notes' not in df_processed.columns:
             df_processed['Notes'] = ""
+        else:
+            df_processed['Notes'] = df_processed['Notes'].fillna("").astype(str)
         
         # 處理銷量異常值
-        sales_columns = ['Last Month Sold Qty', 'MTD Sold Qty']
+        sales_columns = ['Last Month Sold Qty', 'MTD Sold Qty', 'Last 2 Month Sold Qty']
         
         for col in sales_columns:
             if col in df_processed.columns:
@@ -566,8 +571,9 @@ class DataProcessor:
                 
                 # 大於100,000的值設為100,000並標註
                 mask_outlier = df_processed[col] > OUTLIER_CAP
-                df_processed.loc[mask_outlier, col] = OUTLIER_CAP
-                df_processed.loc[mask_outlier, 'Notes'] = df_processed.loc[mask_outlier, 'Notes'] + "銷量數據超出範圍;"
+                if mask_outlier.any():
+                    df_processed.loc[mask_outlier, col] = OUTLIER_CAP
+                    df_processed.loc[mask_outlier, 'Notes'] = df_processed.loc[mask_outlier, 'Notes'] + "銷量數據超出範圍;"
         
         # Safety Stock 和 MOQ 負值校正
         for col in ['Safety Stock', 'MOQ']:
@@ -654,21 +660,29 @@ class DataProcessor:
         # 雲端行數守衛（本機不啟用）
         self.enforce_row_limit(df)
         
+        # 若原檔缺少 OM 欄但含 Site 欄，先嘗試由預設店舖資料補齊 OM
+        pre_filled_om = 0
+        if 'OM' not in df.columns and 'Site' in df.columns:
+            df = self.fill_default_store_data(df)
+            pre_filled_om = int(self.fill_stats.get('om_filled', 0))
+            if pre_filled_om == 0:
+                df = df.drop(columns=['OM'], errors='ignore')
+
         # 驗證欄位
         if not self.validate_columns(df):
             missing_columns = set(self.required_columns) - set(df.columns)
-            available_columns = list(df.columns)
+            available_columns = [str(c) for c in df.columns]
             error_details = (
-                f"缺少必需欄位: {', '.join(sorted(missing_columns))}\n"
-                f"需要的欄位: {', '.join(sorted(self.required_columns))}\n"
-                f"現有欄位: {', '.join(sorted(available_columns))}"
+                f"缺少必需欄位: {', '.join(sorted(missing_columns, key=str))}\n"
+                f"需要的欄位: {', '.join(sorted(self.required_columns, key=str))}\n"
+                f"現有欄位: {', '.join(sorted(available_columns, key=str))}"
             )
             raise ValueError(f"數據欄位驗證失敗\n{error_details}")
         
-        # 記錄原始數據統計
+        # 記錄原始數據統計（優先採用合成欄位加入前的原始欄名）
         original_stats = {
             'total_rows': int(len(df)),
-            'columns': [str(c) for c in df.columns],
+            'columns': list(self._raw_original_columns) if self._raw_original_columns else [str(c) for c in df.columns],
         }
         
         # 數據類型轉換
@@ -677,6 +691,8 @@ class DataProcessor:
         # 【新增】使用預設店舖資料填充缺失的 OM 和 Type
         # 在數據類型轉換後執行，確保 Site 欄位已標準化
         df = self.fill_default_store_data(df)
+        if pre_filled_om > 0:
+            self.fill_stats['om_filled'] = int(self.fill_stats.get('om_filled', 0)) + pre_filled_om
         
         # 處理缺失值
         df = self.handle_missing_values(df)

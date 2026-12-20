@@ -388,7 +388,7 @@ def _render_chart_bars(article_stats: dict, om_stats: dict, source_type_stats: d
             {"商品編號": article, "總調貨件數": s["total_qty"]}
             for article, s in article_stats.items()
         ]).nlargest(10, "總調貨件數").sort_values("總調貨件數")
-        st.bar_chart(top_df, x="總調貨件數", y="商品編號", horizontal=True, width="stretch", height=320)
+        st.bar_chart(top_df, x="商品編號", y="總調貨件數", horizontal=True, width="stretch", height=320)
 
 
 def _build_stock_lookup(df: pd.DataFrame) -> dict:

@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import mode_spec as MS  # noqa: E402
 import scenarios as SC  # noqa: E402
 
-VERSION = "v2.41.0"
+VERSION = "v2.41.2"
 TODAY = date(2026, 12, 18).isoformat()
 OUT_DIR = Path(__file__).resolve().parents[1] / "docs"
 OUT_HTML = OUT_DIR / "KiLo_31模式邏輯審查.html"

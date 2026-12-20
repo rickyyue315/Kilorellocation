@@ -1,5 +1,47 @@
 # 版本更新記錄
 
+## v2.41.2 (2026-12-20)
+
+### 全面修復稽核發現之核心演算法、資料處理、UI 與文件同步問題
+
+#### 核心引擎與後處理修復
+- **A1／ND4 消除餘 1 件後處理**（`services/post_processing.py`、`services/recommendation_factory.py`、`business_logic.py`）：
+  - 修正 `_source_remaining_capacity` 原先計算為 `source_before` 的公式錯誤，改以寫入私有欄位 `_source_max_transferable`（及快照上限）計算剩餘可轉量，解決多筆來源超轉跌破 Safety Stock 與單筆來源失效問題。
+  - A1／ND4 改以跨來源累計收貨總量檢查目標上限，避免單筆前綴 `Cumulative Received Qty` 誤判。
+- **單件調貨後處理**（`services/post_processing.py`）：
+  - 改以 `_dest_max_receive`（可收餘額）驗證接收上限，防止 `精簡SKU`／`E`／`B2/B3`／`C/C2`／`ND1/ND2` 超出總庫存上限。
+  - `donors_ge3` 排除 `退回D001` 並保護 `priority_sites` 不被抽貨；移除不可觸達的死碼分支。
+- **備註重建保留完整欄位**（`services/post_processing.py`、`services/recommendation_factory.py`）：
+  - 新增私有中繼 `_note_meta`，修正 `refresh_recommendation_fields` 誤用轉出店 Safety Stock、遺失 `balance_limit`／`pending_received`／`last_2_month_sold_qty`／`total_sales` 與誤標 `(缺口已滿足)` 的問題。
+- **模式邏輯與策略修復**：
+  - **Mode A/A1**（`business_logic.py`）：單件上調 1→2 增加 `(remaining_stock - 1) >= safety_stock` 保護，避免跌破安全庫存。
+  - **C／C2／E2 Phase 3**（`business_logic.py`、`strategies/e2_mode.py`）：修正低庫存（`total_available <= 3`）截斷反單調 bug（改為 `min(max(ratio_cap, 1), abs_cap)`）。
+  - **`_dests_general`**（`business_logic.py`）：緊急缺貨分支扣除 `Pending Received` 並加上 `needed_qty > 0` 檢查。
+  - **E2 Phase 3**（`strategies/e2_mode.py`、`business_logic.py`）：僅於本 SKU 有 `ALL` 標記來源時執行；補齊 `max_receive_sites_per_source`、`receive_sites`、大寫 `Site` 比對與快照記錄。
+  - **`精簡SKU` 系列**（`strategies/simplified_sku.py`、`strategies/simplified_sku_return_d001.py`、`models/mode_registry.py`、`business_logic.py`）：修正配對保留 ND（優先 1）> RF（優先 2）排序、阻擋 1 件店間轉貨、退回 D001 同步扣減來源餘量，並註冊 `dest_method` 消除缺口報告假缺口。
+  - **`BAL`**（`strategies/balance_mode.py`）：當 `D001 Net Stock Qty (CM)` 全空時自動回退讀取 `D001 Stock Qty (CM)`。
+  - **`D2`（優化版）**（`strategies/d_mode.py`）：補回同優先級按銷量降序排列。
+  - **跨／同 OM 約束與統計品質檢查**（`services/matching_engine.py`、`strategies/predicates.py`、`services/quality_checks.py`、`services/statistics.py`、`services/turnday.py`、`strategies/b_special.py`、`strategies/e1_mode.py`、`strategies/f_mode.py`、`strategies/nst_mode.py`）：
+    - 大小寫無關的 `is_windy_om()` 判定；無條件套用 `HD → HA/HB/HC` 限制。
+    - `om_stats[om]['count']` 修正同 OM 雙重計算；`unique_oms` 與 `article_stats['om_count']` 補計純接收 OM。
+    - 品質檢查 #3/#7 正規化 `Site` 大寫避免小寫繞過；Turnday 改用精確整數向上取整；`Type` 欄補 `.str.strip()`；`E1/E1b/E2` 補寫 `store_type`；`F/NST` 攔截截斷為 0 的小數 Target；`PreMatchSnapshot` 過濾無法配對的候選者；修復 `match_transfers()` 派發與 `get_codes_needing_column()` 回傳代碼。
+
+#### 資料處理與 Excel 匯出修復
+- **`data_processor.py` & `config.py`**：
+  - 在自動注入合成欄前保存 `_raw_original_columns`，修復 B2/B3/E1b 缺 `Type` 欄阻擋器與欄位偵測標籤失效問題。
+  - 標準化 `Site` 大寫及 `OM` 大小寫（對應 `DEFAULT_STORE_DATA`），解決真實 I14 全大寫 `WINDY` 繞過限制與重複鍵衝突。
+  - 修正空白／數值 `Notes` 欄導致 `correct_outliers()` 崩潰、`Article Description` 含 `NaN` 導致 `xlsxwriter` 崩潰、`KILO_CLOUD_MAX_UPLOAD_MB=0` 拒收所有檔案、非字串欄名崩潰、`calamine` fallback 未 `seek(0)`、重複大小寫欄名覆蓋、`Last 2 Month Sold Qty` 未列入整數與異常值處理、及缺 `OM` 欄前補值邏輯。
+- **`excel_generator.py`**：新增 `_safe_excel_val()` 防止 NaN/Inf 寫入 Excel 時拋出 `TypeError`。
+
+#### UI 與文件同步修復
+- **`ui/mojibake.py`**：`ftfy.fix_text(..., fix_character_width=False)` 保留選項全形標點。
+- **`ui/display.py`**：修正 Top 10 商品橫向長條圖 X／Y 軸重複對調。
+- **`ui/mode_selector.py` & `app.py` & `ui/sidebar.py` & `ui/tutorial.py`**：消除從結果返回設定頁的 Session State 衝突警告；恢復套用模式成功提示橫幅；補齊 `E1b` 缺 `Type` 阻擋檢查；`uploaded_filename` HTML 跳脫；修正速查表標題動態筆數。
+- **文件同步**：同步更新 `README.md`、`VERSION.md`、`config.py`、`app.py`、`business_logic.py`、`調貨模式詳解.txt`、`transfer_logic_ai_brief.md`、`audit/build_doc.py` 及 `docs/KiLo_31模式邏輯審查.html`／`.md`。
+- **回歸測試**：新增 `tests/test_bug_audit_fixes.py`，並更新 `tests/test_mode_registry.py`。
+
+---
+
 ## v2.41.1 (2026-12-19)
 
 ### BAL 模式優化：改由高 Turnday 店舖先出貨，並限制每輪最多連續出至 2 間接收店
