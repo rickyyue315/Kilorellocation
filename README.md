@@ -1,4 +1,4 @@
-# KiLo 庫存調貨建議系統 v2.41.2
+# KiLo 庫存調貨建議系統 v2.41.3
 
 ## 系統概述
 
@@ -296,12 +296,14 @@ streamlit run app.py
 
 - 工作表 1：`調貨建議 (Transfer Recommendations)`
 - 調貨明細、來源/接收分類、庫存變化、備註
-- 欄位順序（21 欄，全模式適用）：`Brand;Article;Product Desc;Transfer OM;Transfer Site;Transfer Site Type;Transfer Site Last Month Sold Qty;Transfer Site MTD Sold Qty;Transfer Original Stock;Transfer Safety Stock;Transfer After Transfer Stock;Receive OM;Receive Site;Receive Site Type;Receive Site Last Month Sold Qty;Receive Site MTD Sold Qty;Receive Original Stock;Receive Site Safety Stock;Transfer Qty;Remark;Notes`
+- 欄位順序（23 欄，全模式適用）：`Brand;Article;Product Desc;Transfer OM;Transfer Site;Transfer Site Type;Transfer Site Last Month Sold Qty;Transfer Site MTD Sold Qty;Transfer Original Stock;Transfer Safety Stock;Transfer After Transfer Stock;Receive OM;Receive Site;Receive Site Type;Receive Site Last Month Sold Qty;Receive Site MTD Sold Qty;Receive Original Stock;Receive Site Safety Stock;Transfer Qty;Receive Cumulative Qty;Receive After Transfer Stock;Remark;Notes`
+  - `Receive Cumulative Qty` 與 `Receive After Transfer Stock` 顯示同一 `(Article, Receive Site)` 累計接收件數與轉後總存貨（`原庫存 + 累計接收`）；退回 `D001` 時 `Receive After Transfer Stock` 留空
 - `Transfer Site Type` / `Receive Site Type` 顯示該店舖於輸入檔 `Type` 欄位的值（T=遊客區/M=混合型/L/R）；非 B 系模式如無 Type 資料則為空白
 - 工作表 2：`統計摘要 (Summary Dashboard)`
-- KPI、按 Article/OM 統計、來源/接收類型分佈
-- 工作表 3（F/F2/F3/NST 模式）：`Target達成分析` — 每組 (Article, Site) 目標量與實際接收量對比、達成狀態、總達成率與總差距（只計使用者設定 Target 的接收點；自動補0目標見調貨缺口分析）
-- 工作表（全模式）：`調貨缺口分析` — 目的地（需求/實收/缺口）與來源（可轉量/實轉/未轉出可轉量/轉後店內庫存）逐店×SKU 明細；KPI 含未滿足店×SKU、缺口件數、剩餘店×SKU、剩餘件數、目的地滿足率（店×SKU）、件數滿足率、來源轉出率（可轉量）與超量轉出件數；E 模式（強制調撥）目的地以「不適用」顯示
+- KPI（含涉及出貨店舖數與涉及接收店舖數）、按 Article/OM 統計、來源/接收類型分佈
+- 工作表 3（全模式）：`接收店舖彙總` — 按 `(Article, Receive Site)` 彙總原庫存、累計接收件數（`Total Received Qty`）、轉後總存貨（`Receive After Transfer Stock`）、安全庫存、來源筆數與接收類型
+- 工作表（F/F2/F3/NST 模式）：`Target達成分析` — 每組 (Article, Site) 目標量與實際接收量對比、達成狀態、總達成率與總差距（只計使用者設定 Target 的接收點；自動補0目標見調貨缺口分析）
+- 工作表（全模式）：`調貨缺口分析` — 目的地（需求/實收/缺口/轉後店內庫存）與來源（可轉量/實轉/未轉出可轉量/轉後店內庫存）逐店×SKU 明細；KPI 含未滿足店×SKU、缺口件數、剩餘店×SKU、剩餘件數、目的地滿足率（店×SKU）、件數滿足率、來源轉出率（可轉量）與超量轉出件數；E 模式（強制調撥）目的地以「不適用」顯示（仍保留 `轉後店內庫存`）
 
 ## 測試
 

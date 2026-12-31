@@ -192,6 +192,7 @@ _INT_DISPLAY_COLUMNS = frozenset({
     "Transfer Original Stock", "Transfer Safety Stock", "Transfer After Transfer Stock",
     "Receive Site Last Month Sold Qty", "Receive Site MTD Sold Qty",
     "Receive Original Stock", "Receive Site Safety Stock",
+    "Receive Cumulative Qty", "Receive After Transfer Stock", "累計接收",
     "Source Original Stock", "Source After Transfer Stock",
     "Source Safety Stock", "Source MOQ",
     "Receive Total After", "Receive Safety Stock", "Receive MOQ",
@@ -413,23 +414,30 @@ def _build_display_data(
 
     display_data = []
     cumulative_transfers = {}
+    cumulative_received = {}
 
     for rec in recommendations:
-        src_key = (rec["Article"], rec["Transfer Site"])
+        src_site_key = str(rec["Transfer Site"]).strip().upper()
+        src_key = (rec["Article"], src_site_key)
         src_info = _stock_lookup.get(src_key, {})
         source_stock = src_info.get("stock", 0)
         source_safety = src_info.get("safety", 0)
         source_moq = src_info.get("moq", 0)
 
-        dst_key = (rec["Article"], rec["Receive Site"])
+        dst_site_key = str(rec["Receive Site"]).strip().upper()
+        dst_key = (rec["Article"], dst_site_key)
         dst_info = _stock_lookup.get(dst_key, {})
         dest_stock = dst_info.get("stock", 0)
         dest_safety = dst_info.get("safety", 0)
         dest_moq = dst_info.get("moq", 0)
 
-        source_key = f"{rec['Article']}_{rec['Transfer Site']}"
-        cumulative_transfers[source_key] = cumulative_transfers.get(source_key, 0) + rec["Transfer Qty"]
-        source_after_transfer_stock = source_stock - cumulative_transfers[source_key]
+        qty = int(rec["Transfer Qty"])
+        cumulative_transfers[src_key] = cumulative_transfers.get(src_key, 0) + qty
+        source_after_transfer_stock = source_stock - cumulative_transfers[src_key]
+
+        cumulative_received[dst_key] = cumulative_received.get(dst_key, 0) + qty
+        recv_cum = cumulative_received[dst_key]
+        recv_after = None if dst_site_key == "D001" else (dest_stock + recv_cum)
 
         if _is_b_special_mode(mode):
             row_data = {
@@ -452,7 +460,9 @@ def _build_display_data(
                 "Receive Site MTD Sold Qty": rec.get("Receive Site MTD Sold Qty", 0),
                 "Receive Original Stock": dest_stock,
                 "Receive Site Safety Stock": dest_safety,
-                "Transfer Qty": rec["Transfer Qty"],
+                "Transfer Qty": qty,
+                "Receive Cumulative Qty": recv_cum,
+                "Receive After Transfer Stock": recv_after,
                 "Remark": f"{rec.get('Source Type', '')} → {rec.get('Destination Type', '')}",
                 "Notes": rec.get("Notes", ""),
             }
@@ -463,7 +473,7 @@ def _build_display_data(
                 "Product Desc": rec["Product Desc"],
                 "Transfer OM": rec["Transfer OM"],
                 "Transfer Site": rec["Transfer Site"],
-                "Transfer Qty": rec["Transfer Qty"],
+                "Transfer Qty": qty,
                 "Source Original Stock": source_stock,
                 "Source After Transfer Stock": source_after_transfer_stock,
                 "Source Safety Stock": source_safety,
@@ -471,7 +481,8 @@ def _build_display_data(
                 "Receive OM": rec["Receive OM"],
                 "Receive Site": rec["Receive Site"],
                 "Receive Original Stock": dest_stock,
-                "Receive Total After": dest_stock + rec["Transfer Qty"],
+                "Receive Cumulative Qty": recv_cum,
+                "Receive Total After": recv_after,
                 "Receive Safety Stock": dest_safety,
                 "Receive MOQ": dest_moq,
                 "Source Type": rec.get("Source Type", ""),
@@ -496,20 +507,27 @@ def _build_compact_display_data(
 
     rows = []
     cumulative_transfers = {}
+    cumulative_received = {}
     for rec in recommendations:
         art = rec["Article"]
         src_site = rec["Transfer Site"]
         dst_site = rec["Receive Site"]
+        src_site_key = str(src_site).strip().upper()
+        dst_site_key = str(dst_site).strip().upper()
         qty = int(rec["Transfer Qty"])
 
-        src_info = _stock_lookup.get((art, src_site), {})
-        dst_info = _stock_lookup.get((art, dst_site), {})
+        src_info = _stock_lookup.get((art, src_site_key), {})
+        dst_info = _stock_lookup.get((art, dst_site_key), {})
         source_stock = int(src_info.get("stock", 0) or 0)
         dest_stock = int(dst_info.get("stock", 0) or 0)
 
-        source_key = f"{art}_{src_site}"
+        source_key = (art, src_site_key)
         cumulative_transfers[source_key] = cumulative_transfers.get(source_key, 0) + qty
         source_after = source_stock - cumulative_transfers[source_key]
+
+        recv_key = (art, dst_site_key)
+        cumulative_received[recv_key] = cumulative_received.get(recv_key, 0) + qty
+        recv_cum = cumulative_received[recv_key]
 
         src_om = str(rec.get("Transfer OM", "")).strip()
         dst_om = str(rec.get("Receive OM", "")).strip()
@@ -517,13 +535,13 @@ def _build_compact_display_data(
         dst_site_type = str(rec.get("Receive Site Type", "")).strip()
 
         src_tag = f"{src_om}·{src_site_type}" if src_site_type else src_om
-        if str(dst_site).strip().upper() == "D001":
+        if dst_site_key == "D001":
             dst_label = "D001（中央倉）"
             dst_flow = "退回中央倉"
         else:
             dst_tag = f"{dst_om}·{dst_site_type}" if dst_site_type else dst_om
             dst_label = f"{dst_site} ({dst_tag})" if dst_tag else str(dst_site)
-            dst_flow = f"{dest_stock} → {dest_stock + qty}"
+            dst_flow = f"{dest_stock} → {dest_stock + recv_cum}"
 
         src_label = f"{src_site} ({src_tag})" if src_tag else str(src_site)
         src_type = str(rec.get("Source Type", "")).strip()
@@ -542,6 +560,7 @@ def _build_compact_display_data(
                 "出貨前 → 後": f"{source_stock} → {source_after}",
                 "調貨件數": qty,
                 "📥 接收店舖 (OM)": dst_label,
+                "累計接收": recv_cum,
                 "收貨前 → 後": dst_flow,
                 "調貨類型說明": reason,
             }
@@ -732,7 +751,10 @@ def render_statistics(statistics: dict, inside_expander: bool = True):
     """渲染按商品、按 OM 及按類型分佈的詳細統計表。"""
     _stats_int_config = {
         col: st.column_config.NumberColumn(format="%d")
-        for col in ("總調貨件數", "建議筆數", "涉及 OM 數", "件數", "轉出件數", "接收件數", "涉及商品數")
+        for col in (
+            "總調貨件數", "建議筆數", "涉及 OM 數", "件數", "轉出件數", "接收件數", "涉及商品數",
+            "原庫存", "累計接收件數", "轉後總存貨", "安全庫存", "來源筆數",
+        )
     }
 
     def _draw():
@@ -797,6 +819,34 @@ def render_statistics(statistics: dict, inside_expander: bool = True):
                 ])
                 st.dataframe(dest_df, width="stretch", hide_index=True, column_config=_stats_int_config)
 
+        receive_site_stats = statistics.get("receive_site_stats", [])
+        if receive_site_stats:
+            st.markdown("**📥 按接收店舖彙總統計（店 × SKU）**")
+            recv_df = pd.DataFrame([
+                {
+                    "品牌": e.get("brand", ""),
+                    "商品編號": e.get("article", ""),
+                    "商品名稱": e.get("product_desc", ""),
+                    "接收 OM": e.get("receive_om", ""),
+                    "接收店舖": e.get("receive_site", ""),
+                    "店舖類型": e.get("receive_site_type", ""),
+                    "原庫存": e.get("original_stock", 0),
+                    "累計接收件數": e.get("total_received_qty", 0),
+                    "轉後總存貨": e.get("after_transfer_stock"),
+                    "安全庫存": e.get("safety_stock", 0),
+                    "來源筆數": e.get("transfer_count", 0),
+                    "接收類型": e.get("dest_types", ""),
+                }
+                for e in receive_site_stats
+            ])
+            st.dataframe(
+                recv_df,
+                width="stretch",
+                hide_index=True,
+                height=min(420, max(160, 56 + len(recv_df) * 35)),
+                column_config=_stats_int_config,
+            )
+
     if inside_expander:
         with st.expander("📊 詳細統計", expanded=False):
             _draw()
@@ -820,7 +870,7 @@ def render_gap_report(gap_report: dict, current_run_key: str = "", inside_expand
             '<div class="setting-focus-note">'
             '💡 <strong>閱讀說明：</strong>左側顯示「<strong>收貨端（缺貨方）</strong>」的滿足程度及尚欠缺口；'
             '右側顯示「<strong>來源端（出貨方）</strong>」按模式上限（如 A 20%／B 50%／C 30%）計算之可轉額度使用情況。'
-            '<strong>注意：</strong>「未轉出可轉量」為政策可轉餘額，不等於店內實際存貨；「轉後店內庫存」方為原始庫存減去實際轉出後的實體餘數。'
+            '<strong>注意：</strong>「未轉出可轉量」為政策可轉餘額，不等於店內實際存貨；「轉後店內庫存」方為實體餘數（來源＝原庫存 − 實轉；目的地＝原庫存 ＋ 實收）。'
             '</div>',
             unsafe_allow_html=True,
         )
@@ -880,7 +930,7 @@ def render_gap_report(gap_report: dict, current_run_key: str = "", inside_expand
                     "缺口件數": gap if is_dest else None,
                     "缺口比率": gap_pct if is_dest else None,
                     "未轉出可轉量": gap if is_source else None,
-                    "轉後店內庫存": d.get("after_transfer_stock") if is_source else None,
+                    "轉後店內庫存": d.get("after_transfer_stock"),
                     "超出可轉量": over if over > 0 else None,
                     "達成率": round(max(100 - gap_pct, 0), 1) if (is_dest and gap_pct is not None) else None,
                     "轉出率": round(max(100 - rem_pct, 0), 1) if (is_source and rem_pct is not None) else None,

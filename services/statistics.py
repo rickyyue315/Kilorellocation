@@ -21,6 +21,14 @@ def compute_transfer_statistics(recommendations: List[Dict[str, Any]]) -> Dict[s
         {rec['Transfer OM'] for rec in recommendations}
         | {rec['Receive OM'] for rec in recommendations}
     )
+    unique_transfer_sites = len({
+        str(rec.get('Transfer Site', '')).strip().upper()
+        for rec in recommendations if rec.get('Transfer Site')
+    })
+    unique_receive_sites = len({
+        str(rec.get('Receive Site', '')).strip().upper()
+        for rec in recommendations if rec.get('Receive Site')
+    })
 
     article_stats = {}
     for rec in recommendations:
@@ -76,15 +84,71 @@ def compute_transfer_statistics(recommendations: List[Dict[str, Any]]) -> Dict[s
         dest_type_stats[dest_type]['count'] += 1
         dest_type_stats[dest_type]['qty'] += rec['Transfer Qty']
 
+    receive_site_map: Dict[Tuple[str, str], Dict[str, Any]] = {}
+    for rec in recommendations:
+        recv_site = rec.get('Receive Site', '')
+        recv_site_upper = str(recv_site).strip().upper()
+        key = (rec['Article'], recv_site_upper)
+        qty = int(rec.get('Transfer Qty', 0) or 0)
+        is_d001 = recv_site_upper == 'D001'
+        orig_stock = 0 if is_d001 else int(rec.get('Receive Original Stock', 0) or 0)
+        safety_stock = 0 if is_d001 else int(rec.get('Receive Safety Stock', 0) or 0)
+        dest_type = str(rec.get('Destination Type', '') or '').strip()
+
+        if key not in receive_site_map:
+            receive_site_map[key] = {
+                'brand': rec.get('Brand') or rec.get('Product Hierarchy', ''),
+                'article': rec['Article'],
+                'product_desc': rec.get('Product Desc', ''),
+                'receive_om': rec.get('Receive OM', ''),
+                'receive_site': recv_site,
+                'receive_site_type': rec.get('Receive Site Type', ''),
+                'original_stock': orig_stock,
+                'total_received_qty': 0,
+                'safety_stock': safety_stock,
+                'transfer_count': 0,
+                '_dest_types': [],
+            }
+        entry = receive_site_map[key]
+        if not entry['brand']:
+            entry['brand'] = rec.get('Brand') or rec.get('Product Hierarchy', '')
+        if not entry['receive_site_type']:
+            entry['receive_site_type'] = rec.get('Receive Site Type', '')
+        if not is_d001 and entry['original_stock'] == 0 and orig_stock != 0:
+            entry['original_stock'] = orig_stock
+        if not is_d001 and entry['safety_stock'] == 0 and safety_stock != 0:
+            entry['safety_stock'] = safety_stock
+        entry['total_received_qty'] += qty
+        entry['transfer_count'] += 1
+        if dest_type and dest_type not in entry['_dest_types']:
+            entry['_dest_types'].append(dest_type)
+
+    receive_site_stats: List[Dict[str, Any]] = []
+    for entry in receive_site_map.values():
+        recv_site_upper = str(entry['receive_site']).strip().upper()
+        entry['after_transfer_stock'] = (
+            None if recv_site_upper == 'D001'
+            else entry['original_stock'] + entry['total_received_qty']
+        )
+        entry['dest_types'] = '、'.join(entry.pop('_dest_types'))
+        receive_site_stats.append(entry)
+
+    receive_site_stats.sort(
+        key=lambda e: (e['article'], -e['total_received_qty'], str(e['receive_site']))
+    )
+
     return {
         'total_recommendations': total_recommendations,
         'total_transfer_qty': total_transfer_qty,
         'unique_articles': unique_articles,
         'unique_oms': unique_oms,
+        'unique_transfer_sites': unique_transfer_sites,
+        'unique_receive_sites': unique_receive_sites,
         'article_stats': article_stats,
         'om_stats': om_stats,
         'source_type_stats': source_type_stats,
         'dest_type_stats': dest_type_stats,
+        'receive_site_stats': receive_site_stats,
     }
 
 
@@ -472,6 +536,8 @@ def compute_gap_report(snapshots: List[PreMatchSnapshot],
             total_needed_qty += d['needed_qty']
             total_received_qty += actual
 
+        after_transfer_stock = int(d.get('current_stock', 0) or 0) + actual
+
         details.append({
             'article': art,
             'site': site,
@@ -482,6 +548,7 @@ def compute_gap_report(snapshots: List[PreMatchSnapshot],
             'actual_qty': actual,
             'gap_or_remaining': gap,
             'gap_pct': gap_pct,
+            'after_transfer_stock': after_transfer_stock,
             'over_transferred_qty': 0,
             'type_label': d.get('dest_type', ''),
             'status': status,

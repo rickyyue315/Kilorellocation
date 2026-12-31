@@ -1,5 +1,27 @@
 # 版本更新記錄
 
+## v2.41.3 (2026-12-31)
+
+### 補齊並統一全模式「接收店舖總數量」統計（UI + Excel + 缺口分析）
+
+#### 統計服務 (`services/statistics.py`)
+- `compute_transfer_statistics()` 新增 `unique_transfer_sites`、`unique_receive_sites` 與 `receive_site_stats`（按 `(Article, Receive Site)` 彙總原庫存、`total_received_qty`、`after_transfer_stock = 原庫存 + 累計接收`、安全庫存、`transfer_count` 與 `dest_types`；退回 `D001` 時 `after_transfer_stock` 為 `None`）。
+- `compute_gap_report()` 為目的地列補上 `after_transfer_stock = current_stock + actual`（含 E 模式目的地）。
+
+#### Streamlit UI (`ui/display.py`)
+- **完整檢視 (`_build_display_data`)**：B2/B3 特別系列補齊 `Receive Cumulative Qty` 與 `Receive After Transfer Stock`；一般模式 `Receive Total After` 改為累計計算並補齊 `Receive Cumulative Qty`。
+- **精簡檢視 (`_build_compact_display_data`)**：新增 `累計接收` 欄，並將 `收貨前 → 後` 改為依 `(Article, Receive Site)` 累計計算（`D001` 顯示「退回中央倉」）。
+- **商品與 OM 統計 (`render_statistics`)**：新增全模式「按接收店舖彙總統計（店 × SKU）」明細表。
+- **調貨缺口分析 (`render_gap_report`)**：目的地列同時顯示 `轉後店內庫存`。
+
+#### Excel 報表 (`excel_generator.py`)
+- **工作表 1 `調貨建議 (Transfer Recommendations)`**：新增 `Receive Cumulative Qty`（累計接收件數）與 `Receive After Transfer Stock`（轉後總存貨 = 原庫存 + 累計接收）兩欄（共 23 欄，`D001` 退回時轉後總存貨留空）。
+- **工作表 2 `統計摘要 (Summary Dashboard)`**：於側邊 `D3:E4` 新增「涉及出貨店舖數」與「涉及接收店舖數」KPI。
+- **新增工作表 `接收店舖彙總`**（全模式適用）：以 `(Article, Receive Site)` 為單位彙總原庫存、累計接收件數、轉後總存貨、安全庫存、來源筆數與接收類型。
+- **工作表 `調貨缺口分析`**：目的地列第 J 欄補填 `轉後店內庫存`。
+
+---
+
 ## v2.41.2 (2026-12-20)
 
 ### 全面修復稽核發現之核心演算法、資料處理、UI 與文件同步問題

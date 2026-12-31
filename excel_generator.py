@@ -1,7 +1,7 @@
 """
-Excel輸出模組 v2.27.0
+Excel輸出模組 v2.41.3
 生成調貨建議和統計摘要的Excel文件
-支持二十九模式系統：A(保守轉貨)/B(加強轉貨)/B2(附加B特別模式)/B2a(附加B2a特別模式)/B2L(附加B2L特別模式)/B2La(附加B2La特別模式)/B3(附加B跨OM特別模式)/B3a(附加B3a跨OM特別模式)/B3L(附加B3L跨OM特別模式)/B3La(附加B3La跨OM特別模式)/C(重點補0)/C1(重點補0-只補0/1(或自選數量))/C2(附加C跨OM重點補0)/D(清貨轉貨)/D2(清貨轉貨ND限定)/E1(強制轉出)/E1b(強制轉出優先類型接收)/E2(強制轉出跨OM)/F(目標優化)/F2(F指定模式)/F3(目標性補0)/NST(New Shop Target調貨)/ND1(ND同OM轉貨)/ND2(ND混合OM轉貨)/ND3(ND限同OM轉貨補0)/ND4(ND限同OM轉貨補0及有銷售記錄)/精簡SKU(限同OM)/精簡SKU(跨OM)/精簡SKU(退D001)
+支持三十一模式系統：A(保守轉貨)/A1(保守轉貨-轉出店舖不餘存貨1件)/B(加強轉貨)/B2(附加B特別模式)/B2a(附加B2a特別模式)/B2L(附加B2L特別模式)/B2La(附加B2La特別模式)/B3(附加B跨OM特別模式)/B3a(附加B3a跨OM特別模式)/B3L(附加B3L跨OM特別模式)/B3La(附加B3La跨OM特別模式)/C(重點補0)/C1(重點補0-只補0/1(或自選數量))/C2(附加C跨OM重點補0)/D(清貨轉貨)/D2(清貨轉貨ND限定)/E1(強制轉出)/E1b(強制轉出優先類型接收)/E2(強制轉出跨OM)/F(目標優化)/F2(F指定模式)/F3(目標性補0)/NST(New Shop Target調貨)/BAL(平衡庫存-不看銷量)/ND1(ND同OM轉貨)/ND2(ND混合OM轉貨)/ND3(ND限同OM轉貨補0)/ND4(ND限同OM轉貨補0及有銷售記錄)/精簡SKU(限同OM)/精簡SKU(跨OM)/精簡SKU(退D001)
 增加詳細Notes分類資訊
 """
 
@@ -16,6 +16,7 @@ import logging
 
 from services.statistics import (
     TARGET_DEST_TYPES,
+    compute_transfer_statistics,
     compute_target_fulfillment_stats,
     compute_nd_clearance_stats,
 )
@@ -46,11 +47,13 @@ EXCEL_COLUMN_ORDER: List[str] = [
     'Receive OM', 'Receive Site', 'Receive Site Type',
     'Receive Site Last Month Sold Qty', 'Receive Site MTD Sold Qty',
     'Receive Original Stock', 'Receive Site Safety Stock',
-    'Transfer Qty', 'Remark', 'Notes',
+    'Transfer Qty',
+    'Receive Cumulative Qty', 'Receive After Transfer Stock',
+    'Remark', 'Notes',
 ]
 
 EXCEL_COLUMN_WIDTHS: List[int] = [
-    14, 12, 25, 12, 12, 8, 18, 15, 18, 18, 20, 12, 12, 8, 18, 15, 15, 22, 10, 25, 75,
+    14, 12, 25, 12, 12, 8, 18, 15, 18, 18, 20, 12, 12, 8, 18, 15, 15, 22, 10, 18, 22, 25, 75,
 ]
 
 # 需要整欄突出顯示的欄位：標題底色 / 數據底色 / 文字顏色
@@ -104,11 +107,20 @@ class ExcelGenerator:
         # 準備數據
         show_d001_col = mode == "精簡SKU(退D001)" if mode else False
         df_data = []
+        cumulative_received: Dict[tuple, int] = {}
         for rec in recommendations:
             # 生成Remark
             source_type = rec.get('Source Type', '')
             dest_type = rec.get('Destination Type') or rec.get('Receive Type', '')
             remark = self._generate_remark(source_type, dest_type) if source_type and dest_type else ''
+
+            qty = int(rec.get('Transfer Qty', 0) or 0)
+            recv_site_key = str(rec.get('Receive Site', '')).strip().upper()
+            recv_key = (rec['Article'], recv_site_key)
+            cumulative_received[recv_key] = cumulative_received.get(recv_key, 0) + qty
+            recv_cum = cumulative_received[recv_key]
+            recv_orig = int(rec.get('Receive Original Stock', 0) or 0)
+            recv_after = '' if recv_site_key == 'D001' else (recv_orig + recv_cum)
             
             row_data = {
                 'Brand': rec.get('Product Hierarchy') or rec.get('Brand') or rec.get('品牌', ''),
@@ -118,7 +130,9 @@ class ExcelGenerator:
                 'Transfer Site': rec['Transfer Site'],
                 'Receive OM': rec['Receive OM'],
                 'Receive Site': rec['Receive Site'],
-                'Transfer Qty': rec['Transfer Qty'],
+                'Transfer Qty': qty,
+                'Receive Cumulative Qty': recv_cum,
+                'Receive After Transfer Stock': recv_after,
                 'Transfer Original Stock': rec['Original Stock'],
                 'Transfer After Transfer Stock': rec['After Transfer Stock'],
                 'Transfer Safety Stock': rec['Safety Stock'],
@@ -131,7 +145,7 @@ class ExcelGenerator:
                 'Receive Site Last Month Sold Qty': rec.get('Receive Site Last Month Sold Qty', 0),
                 'Receive Site MTD Sold Qty': rec.get('Receive Site MTD Sold Qty', 0),
                 # 新增Receive Original Stock欄位
-                'Receive Original Stock': rec.get('Receive Original Stock', 0),
+                'Receive Original Stock': recv_orig,
                 # 新增 Type 欄位
                 'Transfer Site Type': rec.get('Transfer Site Type', ''),
                 'Receive Site Type': rec.get('Receive Site Type', ''),
@@ -304,6 +318,12 @@ class ExcelGenerator:
         worksheet.write('A6', '涉及OM數量', kpi_format)
         worksheet.write('B6', statistics.get('unique_oms', 0), kpi_value_format)
 
+        if 'unique_transfer_sites' in statistics or 'unique_receive_sites' in statistics:
+            worksheet.write('D3', '涉及出貨店舖數', kpi_format)
+            worksheet.write('E3', statistics.get('unique_transfer_sites', 0), kpi_value_format)
+            worksheet.write('D4', '涉及接收店舖數', kpi_format)
+            worksheet.write('E4', statistics.get('unique_receive_sites', 0), kpi_value_format)
+
         # 保底主體標示（Safety Stock / Turnday），供輸出檔案追溯計算基準
         if floor_body_label:
             worksheet.write('A7', '保底主體', header_format)
@@ -381,8 +401,9 @@ class ExcelGenerator:
         worksheet.set_column('A:A', 18)
         worksheet.set_column('B:B', 12)
         worksheet.set_column('C:C', 12)
-        worksheet.set_column('D:D', 12)
-        worksheet.set_column('E:E', 12)
+        worksheet.set_column('D:D', 18)
+        worksheet.set_column('E:E', 14)
+        worksheet.set_column('F:F', 14)
         
         # 設定行高
         worksheet.set_row(0, 25)  # 標題行
@@ -422,6 +443,7 @@ class ExcelGenerator:
         with pd.ExcelWriter(buf, engine='xlsxwriter') as writer:
             self.create_transfer_recommendations_sheet(writer, recommendations, mode)
             self.create_summary_dashboard_sheet(writer, statistics, floor_body_label)
+            self.create_receive_summary_sheet(writer, recommendations, statistics)
             if mode in ("目標優化", "F指定模式", "目標性補0", "New Shop Target調貨"):
                 self.create_target_fulfillment_sheet(writer, recommendations, df)
             if mode in ("清貨轉貨", "清貨轉貨(ND限定)"):
@@ -431,6 +453,110 @@ class ExcelGenerator:
 
         logger.info("Excel文件生成完成（BytesIO）")
         return buf.getvalue()
+
+    def create_receive_summary_sheet(self, writer, recommendations: List[Dict],
+                                     statistics: Dict):
+        """
+        創建接收店舖彙總工作表（全模式適用）：按 (Article, Receive Site) 統計累計接收件數與轉後總存貨。
+        """
+        logger.info("創建接收店舖彙總工作表")
+        receive_site_stats = (statistics or {}).get('receive_site_stats')
+        if not receive_site_stats and recommendations:
+            receive_site_stats = compute_transfer_statistics(recommendations).get('receive_site_stats', [])
+        if not receive_site_stats:
+            return
+
+        workbook = writer.book
+        worksheet = workbook.add_worksheet('接收店舖彙總')
+
+        title_fmt = workbook.add_format({
+            'bold': True, 'font_size': 16, 'align': 'center',
+            'valign': 'vcenter', 'font_name': 'Arial',
+        })
+        kpi_label_fmt = workbook.add_format({
+            'bold': True, 'font_size': 11, 'bg_color': '#4472C4',
+            'font_color': 'white', 'align': 'center', 'valign': 'vcenter',
+            'border': 1, 'font_name': 'Arial',
+        })
+        kpi_value_fmt = workbook.add_format({
+            'bold': True, 'font_size': 11, 'bg_color': '#D7E4BC',
+            'align': 'center', 'valign': 'vcenter', 'border': 1,
+            'font_name': 'Arial',
+        })
+        header_fmt = workbook.add_format({
+            'bold': True, 'bg_color': '#D7E4BC', 'border': 1,
+            'font_name': 'Arial', 'font_size': 10, 'text_wrap': True,
+            'valign': 'vcenter',
+        })
+        data_fmt = workbook.add_format({
+            'border': 1, 'font_name': 'Arial', 'font_size': 10,
+        })
+        site_hl_fmt = workbook.add_format({
+            'border': 1, 'font_name': 'Arial', 'font_size': 10,
+            'bg_color': '#E2EFDA', 'font_color': '#375623', 'bold': True,
+        })
+        qty_hl_fmt = workbook.add_format({
+            'border': 1, 'font_name': 'Arial', 'font_size': 10,
+            'bg_color': '#FCE4D6', 'font_color': '#C00000', 'bold': True,
+        })
+
+        row = 0
+        worksheet.merge_range(row, 0, row, 11, '接收店舖彙總 (Receive Site Summary)', title_fmt)
+        row += 2
+
+        unique_recv_sites = len({
+            str(e.get('receive_site', '')).strip().upper()
+            for e in receive_site_stats if e.get('receive_site')
+        })
+        kpis = [
+            ('涉及接收店舖數', unique_recv_sites),
+            ('接收組合數(店×SKU)', len(receive_site_stats)),
+            ('總接收件數', sum(int(e.get('total_received_qty', 0) or 0) for e in receive_site_stats)),
+            ('總調貨筆數', sum(int(e.get('transfer_count', 0) or 0) for e in receive_site_stats)),
+        ]
+        for i, (label, value) in enumerate(kpis):
+            worksheet.write(row, i * 2, label, kpi_label_fmt)
+            worksheet.write(row, i * 2 + 1, value, kpi_value_fmt)
+        row += 2
+
+        headers = [
+            'Brand', 'Article', 'Product Desc', 'Receive OM', 'Receive Site',
+            'Receive Site Type', 'Receive Original Stock', 'Total Received Qty',
+            'Receive After Transfer Stock', 'Receive Safety Stock', '來源筆數', '接收類型',
+        ]
+        for col, h in enumerate(headers):
+            worksheet.write(row, col, h, header_fmt)
+        row += 1
+
+        for entry in receive_site_stats:
+            after_stock = entry.get('after_transfer_stock')
+            worksheet.write(row, 0, _safe_excel_val(entry.get('brand', '')), data_fmt)
+            worksheet.write(row, 1, _safe_excel_val(entry.get('article', '')), data_fmt)
+            worksheet.write(row, 2, _safe_excel_val(entry.get('product_desc', '')), data_fmt)
+            worksheet.write(row, 3, _safe_excel_val(entry.get('receive_om', '')), data_fmt)
+            worksheet.write(row, 4, _safe_excel_val(entry.get('receive_site', '')), site_hl_fmt)
+            worksheet.write(row, 5, _safe_excel_val(entry.get('receive_site_type', '')), data_fmt)
+            worksheet.write(row, 6, _safe_excel_val(entry.get('original_stock', 0)), data_fmt)
+            worksheet.write(row, 7, _safe_excel_val(entry.get('total_received_qty', 0)), qty_hl_fmt)
+            worksheet.write(row, 8, '' if after_stock is None else _safe_excel_val(after_stock), data_fmt)
+            worksheet.write(row, 9, _safe_excel_val(entry.get('safety_stock', 0)), data_fmt)
+            worksheet.write(row, 10, _safe_excel_val(entry.get('transfer_count', 0)), data_fmt)
+            worksheet.write(row, 11, _safe_excel_val(entry.get('dest_types', '')), data_fmt)
+            row += 1
+
+        worksheet.set_column('A:A', 14)
+        worksheet.set_column('B:B', 12)
+        worksheet.set_column('C:C', 25)
+        worksheet.set_column('D:D', 12)
+        worksheet.set_column('E:E', 12)
+        worksheet.set_column('F:F', 10)
+        worksheet.set_column('G:G', 18)
+        worksheet.set_column('H:H', 16)
+        worksheet.set_column('I:I', 22)
+        worksheet.set_column('J:J', 18)
+        worksheet.set_column('K:K', 10)
+        worksheet.set_column('L:L', 24)
+        worksheet.set_default_row(18)
 
     def create_target_fulfillment_sheet(self, writer, recommendations: List[Dict],
                                         df: Optional[pd.DataFrame] = None):
@@ -822,9 +948,10 @@ class ExcelGenerator:
             worksheet.write(row, 5, entry.get('original_need_or_surplus', 0), data_fmt)
             worksheet.write(row, 6, entry.get('actual_qty', 0), data_fmt)
             if is_dest:
-                worksheet.write(row, 7, gap, row_fmt)
+                worksheet.write(row, 7, gap if gap is not None else '', row_fmt)
                 worksheet.write(row, 8, '', data_fmt)
-                worksheet.write(row, 9, '', data_fmt)
+                after_stock = entry.get('after_transfer_stock')
+                worksheet.write(row, 9, after_stock if after_stock is not None else '', data_fmt)
                 gap_pct = entry.get('gap_pct')
                 if gap_pct is None:
                     worksheet.write(row, 10, '', data_fmt)

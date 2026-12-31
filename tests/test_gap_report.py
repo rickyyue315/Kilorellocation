@@ -13,6 +13,7 @@ from services.statistics import (
     PreMatchSnapshot,
     capture_pre_match_snapshot,
     compute_gap_report,
+    compute_transfer_statistics,
 )
 
 
@@ -447,3 +448,88 @@ class TestComputeGapReport:
         assert summary['total_needed_qty'] == 100
         assert summary['total_received_qty'] == 90
         assert summary['qty_fulfillment_rate'] == 90.0
+
+    def test_dest_after_transfer_stock(self):
+        """目的地列應計算轉後店內庫存 = current_stock + actual（含部分滿足、零接收與 E 模式）。"""
+        snap_n = capture_pre_match_snapshot(
+            [_make_source('S01', 'OM1', 20)],
+            [
+                _make_dest('S02', 'OM1', 10, current_stock=29),
+                _make_dest('S03', 'OM1', 5, current_stock=12),
+            ],
+            'ART001', '附加B2La',
+        )
+        snap_e = capture_pre_match_snapshot(
+            [_make_source('S04', 'OM1', 10)],
+            [_make_dest('S05', 'OM1', 5, current_stock=8)],
+            'ART002', '強制轉出',
+        )
+        recs = [
+            _make_rec('ART001', 'S01', 'S02', 6),
+            _make_rec('ART002', 'S04', 'S05', 3),
+        ]
+        result = compute_gap_report([snap_n, snap_e], recs)
+        dest_map = {(d['article'], d['site']): d for d in result['details'] if d['role'] == '目的地'}
+        assert dest_map[('ART001', 'S02')]['after_transfer_stock'] == 35  # 29 + 6
+        assert dest_map[('ART001', 'S03')]['after_transfer_stock'] == 12  # 12 + 0
+        assert dest_map[('ART002', 'S05')]['after_transfer_stock'] == 11  # 8 + 3
+
+
+class TestComputeTransferStatisticsReceiveSites:
+
+    def test_receive_site_stats_aggregation_and_d001(self):
+        """compute_transfer_statistics 應彙總每個 (Article, Receive Site) 並正確處理 D001。"""
+        recs = [
+            {
+                'Article': 'ART001', 'Product Desc': 'Prod 1', 'Brand': 'LUS',
+                'Transfer OM': 'Ivy', 'Transfer Site': 'HA06',
+                'Receive OM': 'Ivy', 'Receive Site': 'HB83', 'Receive Site Type': 'T',
+                'Receive Original Stock': 29, 'Receive Safety Stock': 70,
+                'Transfer Qty': 10, 'Source Type': 'RF過剩轉出',
+                'Destination Type': '遊客區店舖 高銷量優先',
+            },
+            {
+                'Article': 'ART001', 'Product Desc': 'Prod 1', 'Brand': 'LUS',
+                'Transfer OM': 'Ivy', 'Transfer Site': 'HB75',
+                'Receive OM': 'Ivy', 'Receive Site': 'HB83', 'Receive Site Type': 'T',
+                'Receive Original Stock': 29, 'Receive Safety Stock': 70,
+                'Transfer Qty': 7, 'Source Type': 'RF過剩轉出',
+                'Destination Type': '遊客區店舖 高銷量優先',
+            },
+            {
+                'Article': 'ART001', 'Product Desc': 'Prod 1', 'Brand': 'LUS',
+                'Transfer OM': 'Windy', 'Transfer Site': 'HD02',
+                'Receive OM': 'Windy', 'Receive Site': 'HD09', 'Receive Site Type': 'T',
+                'Receive Original Stock': 83, 'Receive Safety Stock': 148,
+                'Transfer Qty': 12, 'Source Type': 'RF過剩轉出',
+                'Destination Type': '遊客區店舖 高銷量優先',
+            },
+            {
+                'Article': 'ART002', 'Product Desc': 'Prod 2', 'Brand': 'LUS',
+                'Transfer OM': 'Candy', 'Transfer Site': 'HC26',
+                'Receive OM': 'Candy', 'Receive Site': 'D001', 'Receive Site Type': '',
+                'Receive Original Stock': 0, 'Receive Safety Stock': 0,
+                'Transfer Qty': 5, 'Source Type': '精簡SKU RF轉出',
+                'Destination Type': '退回D001',
+            },
+        ]
+        stats = compute_transfer_statistics(recs)
+        assert stats['unique_transfer_sites'] == 4
+        assert stats['unique_receive_sites'] == 3  # HB83, HD09, D001
+
+        recv_list = stats['receive_site_stats']
+        assert len(recv_list) == 3
+        # Sorted by (article, -total_received_qty, receive_site): ART001 HB83 (17) before HD09 (12)
+        assert recv_list[0]['receive_site'] == 'HB83'
+        assert recv_list[0]['total_received_qty'] == 17
+        assert recv_list[0]['original_stock'] == 29
+        assert recv_list[0]['after_transfer_stock'] == 46
+        assert recv_list[0]['transfer_count'] == 2
+
+        assert recv_list[1]['receive_site'] == 'HD09'
+        assert recv_list[1]['total_received_qty'] == 12
+        assert recv_list[1]['after_transfer_stock'] == 95
+
+        assert recv_list[2]['receive_site'] == 'D001'
+        assert recv_list[2]['total_received_qty'] == 5
+        assert recv_list[2]['after_transfer_stock'] is None

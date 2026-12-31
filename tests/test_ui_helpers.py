@@ -9,6 +9,8 @@ from models.mode_registry import (
     get_ui_options,
 )
 from ui.mode_docs import MODE_DOCS, GENERAL_DOCS
+from ui.display import _build_display_data, _build_compact_display_data
+import pandas as pd
 
 
 class TestUiOptions(unittest.TestCase):
@@ -45,6 +47,60 @@ class TestModeDocs(unittest.TestCase):
         self.assertTrue(GENERAL_DOCS.strip())
         self.assertIn("轉出類型判斷", GENERAL_DOCS)
         self.assertIn("接收條件說明", GENERAL_DOCS)
+
+
+class TestDisplayCumulativeReceive(unittest.TestCase):
+    def _sample_df(self):
+        return pd.DataFrame([
+            {"Article": "A1", "Site": "HA06", "SaSa Net Stock": 24, "Safety Stock": 14, "MOQ": 1},
+            {"Article": "A1", "Site": "HB75", "SaSa Net Stock": 15, "Safety Stock": 5, "MOQ": 1},
+            {"Article": "A1", "Site": "HB83", "SaSa Net Stock": 29, "Safety Stock": 70, "MOQ": 1},
+        ])
+
+    def _sample_recs(self):
+        return [
+            {
+                "Article": "A1", "Product Desc": "Prod", "Brand": "LUS",
+                "Transfer OM": "Ivy", "Transfer Site": "HA06", "Transfer Site Type": "M",
+                "Receive OM": "Ivy", "Receive Site": "HB83", "Receive Site Type": "T",
+                "Transfer Qty": 10, "Source Type": "RF過剩轉出", "Destination Type": "遊客區店舖 高銷量優先",
+                "Notes": "", "Priority": "🔴高優先",
+            },
+            {
+                "Article": "A1", "Product Desc": "Prod", "Brand": "LUS",
+                "Transfer OM": "Ivy", "Transfer Site": "HB75", "Transfer Site Type": "L",
+                "Receive OM": "Ivy", "Receive Site": "HB83", "Receive Site Type": "T",
+                "Transfer Qty": 7, "Source Type": "RF過剩轉出", "Destination Type": "遊客區店舖 高銷量優先",
+                "Notes": "", "Priority": "🔴高優先",
+            },
+        ]
+
+    def test_full_view_b_special_has_cumulative_receive(self):
+        rows = _build_display_data(
+            self._sample_recs(), self._sample_df(),
+            mode="附加B2La(特別模式-Type=L保留2件-T遊客鋪不出貨)",
+        )
+        self.assertEqual([r["Receive Cumulative Qty"] for r in rows], [10, 17])
+        self.assertEqual([r["Receive After Transfer Stock"] for r in rows], [39, 46])
+
+    def test_full_view_general_mode_has_cumulative_receive(self):
+        rows = _build_display_data(self._sample_recs(), self._sample_df(), mode="加強轉貨")
+        self.assertEqual([r["Receive Cumulative Qty"] for r in rows], [10, 17])
+        self.assertEqual([r["Receive Total After"] for r in rows], [39, 46])
+
+    def test_compact_view_cumulative_receive_and_d001(self):
+        recs = self._sample_recs() + [
+            {
+                "Article": "A1", "Product Desc": "Prod", "Brand": "LUS",
+                "Transfer OM": "Ivy", "Transfer Site": "HA06", "Transfer Site Type": "M",
+                "Receive OM": "Ivy", "Receive Site": "D001", "Receive Site Type": "",
+                "Transfer Qty": 4, "Source Type": "精簡SKU RF轉出", "Destination Type": "退回D001",
+                "Notes": "", "Priority": "🟢低優先",
+            }
+        ]
+        rows = _build_compact_display_data(recs, self._sample_df(), mode="精簡SKU(限同OM)")
+        self.assertEqual([r["累計接收"] for r in rows], [10, 17, 4])
+        self.assertEqual([r["收貨前 → 後"] for r in rows], ["29 → 39", "29 → 46", "退回中央倉"])
 
 
 if __name__ == "__main__":
