@@ -59,8 +59,9 @@ def _apply_mode_to_sidebar(mode_code: str) -> None:
     """透過 pending key 通知側邊欄在下一次 rerun 切換模式，避免 widget state 衝突。"""
     option = _find_ui_option_for_code(mode_code)
     if option:
+        st.session_state["_pending_mode_code"] = mode_code
         st.session_state["_pending_transfer_mode"] = option
-        st.session_state["_pending_transfer_mode_notice"] = mode_code
+        st.session_state["_pending_mode_notice"] = mode_code
         st.rerun()
 
 
@@ -142,15 +143,19 @@ def _render_risk_badge_html(risk: str) -> str:
     )
 
 
-def _render_recommendation_card(rec: ModeRecommendation) -> None:
+def _render_recommendation_card(rec: ModeRecommendation, key_prefix: str = "tab_") -> None:
     """顯示互動助手的推薦結果卡片＋一鍵套用按鈕。"""
     mode_def = get_mode_def_by_code(rec.primary_code)
     mode_name = mode_def.name if mode_def else rec.primary_code
     current_opt = str(
         st.session_state.get("_selected_transfer_mode")
-        or st.session_state.get("transfer_mode", "")
+        or st.session_state.get("sb_mode_select")
+        or ""
     )
-    current_code = current_opt.split(":", 1)[0].strip() if ":" in current_opt else current_opt.strip()
+    current_code = (
+        st.session_state.get("_mode_code")
+        or (current_opt.split(":", 1)[0].strip() if ":" in current_opt else current_opt.strip())
+    )
     is_already_selected = (current_code == rec.primary_code)
 
     st.markdown(
@@ -182,22 +187,22 @@ def _render_recommendation_card(rec: ModeRecommendation) -> None:
             st.button(
                 f"✓ 已選用 {rec.primary_code}",
                 disabled=True,
-                key=f"guide_applied_{rec.primary_code}",
+                key=f"{key_prefix}guide_applied_{rec.primary_code}",
                 width="stretch",
             )
         else:
             if st.button(
                 f"✅ 一鍵套用「{rec.primary_code}」",
                 type="primary",
-                key=f"guide_apply_{rec.primary_code}",
+                key=f"{key_prefix}guide_apply_{rec.primary_code}",
                 width="stretch",
             ):
                 _apply_mode_to_sidebar(rec.primary_code)
     with hint_col:
         if is_already_selected:
-            st.success(f"已套用 **{rec.primary_code}**！請切換至「🏠 調貨工作台」分頁上載檔案或生成建議。")
+            st.success(f"已套用 **{rec.primary_code}**！請於左側控制面板調整細節或按「生成／重新計算」。")
         else:
-            st.caption("按下後將立即套用此模式（左側「目前分析狀態」會同步更新），隨後切回「🏠 調貨工作台」即可。")
+            st.caption("按下後將立即套用此模式至左側控制面板，並同步更新工作台。")
 
     if rec.watchouts:
         st.markdown("**⚠️ 使用前注意事項**")
@@ -217,7 +222,7 @@ def _render_recommendation_card(rec: ModeRecommendation) -> None:
                 )
                 if st.button(
                     f"改用 {alt_code}",
-                    key=f"guide_alt_{rec.primary_code}_{alt_code}_{idx}",
+                    key=f"{key_prefix}guide_alt_{rec.primary_code}_{alt_code}_{idx}",
                     width="stretch",
                 ):
                     _apply_mode_to_sidebar(alt_code)
@@ -226,7 +231,7 @@ def _render_recommendation_card(rec: ModeRecommendation) -> None:
         st.markdown(MODE_DOCS.get(rec.primary_code, "暫無詳細說明。"))
 
 
-def _render_interactive_advisor() -> None:
+def _render_interactive_advisor(key_prefix: str = "tab_") -> None:
     """互動式 3 步選模式助手。"""
     st.markdown("### 🧭 3 步協助選定合適模式")
     st.caption("無需熟記 31 個模式代號：先選擇本次調貨目的，再回答 1 至 2 項簡單問題，系統即會推薦最合適模式並支援一鍵套用。")
@@ -243,7 +248,7 @@ def _render_interactive_advisor() -> None:
             "本次調貨目的",
             options=goal_keys,
             format_func=lambda k: goal_labels[k],
-            key="guide_goal",
+            key=f"{key_prefix}guide_goal",
             label_visibility="collapsed",
         )
         st.caption(goal_descs[goal])
@@ -260,14 +265,14 @@ def _render_interactive_advisor() -> None:
                     "積極釋放存貨（RF 最多轉出 50%，無需 Type 欄）",
                     "按店型優先補給遊客區店舖 T／混合型店舖 M（Excel 具 Type 欄）",
                 ],
-                key="guide_routine_intensity",
+                key=f"{key_prefix}guide_routine_intensity",
             )
             if intensity_label.startswith("保守"):
                 answers["intensity"] = "conservative"
                 answers["avoid_one"] = st.checkbox(
                     "避免來源店舖轉出後剛好剩餘 1 件（減少單件餘貨）",
                     value=False,
-                    key="guide_a_avoid_one",
+                    key=f"{key_prefix}guide_a_avoid_one",
                 )
             elif intensity_label.startswith("積極"):
                 answers["intensity"] = "aggressive_basic"
@@ -278,7 +283,7 @@ def _render_interactive_advisor() -> None:
                         "是否允許跨 OM 配對？",
                         ["僅同 OM（B2 系列）", "允許跨 OM（B3 系列）"],
                         horizontal=True,
-                        key="guide_b_cross_om",
+                        key=f"{key_prefix}guide_b_cross_om",
                     )
                     == "允許跨 OM（B3 系列）"
                 )
@@ -287,7 +292,7 @@ def _render_interactive_advisor() -> None:
                         "Type=L 低銷量店（銷量≤2）如何處理？",
                         ["全數轉出", "保留 2 件（加 L）"],
                         horizontal=True,
-                        key="guide_b_keep_l",
+                        key=f"{key_prefix}guide_b_keep_l",
                     )
                     == "保留 2 件（加 L）"
                 )
@@ -296,7 +301,7 @@ def _render_interactive_advisor() -> None:
                         "Type=T 遊客鋪可否出貨？",
                         ["可以出貨", "禁止出貨（加 a）"],
                         horizontal=True,
-                        key="guide_b_protect_t",
+                        key=f"{key_prefix}guide_b_protect_t",
                     )
                     == "禁止出貨（加 a）"
                 )
@@ -306,7 +311,7 @@ def _render_interactive_advisor() -> None:
                 st.radio(
                     "補完零庫存／極低庫存後，需要順便補一般缺貨嗎？",
                     ["不需要（只補門檻內店舖，絕不碰一般缺貨）", "需要（剩餘貨源回落補一般缺貨）"],
-                    key="guide_c_fallback",
+                    key=f"{key_prefix}guide_c_fallback",
                 )
                 == "需要（剩餘貨源回落補一般缺貨）"
             )
@@ -316,7 +321,7 @@ def _render_interactive_advisor() -> None:
                         "是否允許跨 OM 支援？",
                         ["僅同 OM", "允許跨 OM"],
                         horizontal=True,
-                        key="guide_c_cross_om",
+                        key=f"{key_prefix}guide_c_cross_om",
                     )
                     == "允許跨 OM"
                 )
@@ -329,7 +334,7 @@ def _render_interactive_advisor() -> None:
                         "僅清理「無銷量」ND 滯銷存貨，RF 店舖只收不出（較穩妥）",
                         "全部 ND（含銷售記錄）＋ 過剩 RF 一併調出",
                     ],
-                    key="guide_d_scope",
+                    key=f"{key_prefix}guide_d_scope",
                 )
                 == "僅清理「無銷量」ND 滯銷存貨，RF 店舖只收不出（較穩妥）"
             )
@@ -339,7 +344,7 @@ def _render_interactive_advisor() -> None:
                 st.radio(
                     "非 Target 店舖需要順便補 0 嗎？",
                     ["不需要（只集中補 Target 店）", "需要（補完 Target 後順便幫其他店補 0）"],
-                    key="guide_f_also_zero",
+                    key=f"{key_prefix}guide_f_also_zero",
                 )
                 == "需要（補完 Target 後順便幫其他店補 0）"
             )
@@ -351,7 +356,7 @@ def _render_interactive_advisor() -> None:
                         "中度保護：RF 保留 2 件，高庫存優先出貨",
                         "不設保留：全力追高 Target 達成率",
                     ],
-                    key="guide_f_protection",
+                    key=f"{key_prefix}guide_f_protection",
                 )
                 if prot_label.startswith("最強"):
                     answers["rf_protection"] = "nst"
@@ -366,7 +371,7 @@ def _render_interactive_advisor() -> None:
                     "強制轉出的貨品可否跨 OM 消化？",
                     ["僅同 OM 消化", "同 OM 優先，不足時跨 OM"],
                     horizontal=True,
-                    key="guide_e_cross_om",
+                    key=f"{key_prefix}guide_e_cross_om",
                 )
                 == "同 OM 優先，不足時跨 OM"
             )
@@ -374,7 +379,7 @@ def _render_interactive_advisor() -> None:
                 answers["prefer_type"] = st.checkbox(
                     "優先分給遊客鋪（Type=T）及混合店（Type=M）（需有 Type 欄）",
                     value=False,
-                    key="guide_e_prefer_type",
+                    key=f"{key_prefix}guide_e_prefer_type",
                 )
 
         elif goal == "nd_mutual":
@@ -384,7 +389,7 @@ def _render_interactive_advisor() -> None:
                     "只救零庫存 ND 店（並保護來源留 3 件）",
                     "按 2 倍銷量互相補貨（並兼顧 RF 緊急缺貨）",
                 ],
-                key="guide_nd_scope",
+                key=f"{key_prefix}guide_nd_scope",
             )
             if scope_label.startswith("只救"):
                 answers["nd_scope"] = "zero_only"
@@ -392,7 +397,7 @@ def _render_interactive_advisor() -> None:
                     st.radio(
                         "沒有銷售記錄的零庫存 ND 店要補嗎？",
                         ["不補（只補有銷量 ND；無銷量來源可全數清出）", "都要補（所有來源一律留 3 件）"],
-                        key="guide_nd_sales_only",
+                        key=f"{key_prefix}guide_nd_sales_only",
                     )
                     == "不補（只補有銷量 ND；無銷量來源可全數清出）"
                 )
@@ -403,7 +408,7 @@ def _render_interactive_advisor() -> None:
                         "是否允許跨 OM 互轉？",
                         ["僅同 OM", "允許跨 OM"],
                         horizontal=True,
-                        key="guide_nd_cross_om",
+                        key=f"{key_prefix}guide_nd_cross_om",
                     )
                     == "允許跨 OM"
                 )
@@ -416,7 +421,7 @@ def _render_interactive_advisor() -> None:
                         "先在店舖之間互相補貨，配不完才處理剩餘",
                         "不做任何店舖配對，全部直接退回中央倉 D001",
                     ],
-                    key="guide_sku_direct",
+                    key=f"{key_prefix}guide_sku_direct",
                 )
                 == "不做任何店舖配對，全部直接退回中央倉 D001"
             )
@@ -425,18 +430,21 @@ def _render_interactive_advisor() -> None:
                     st.radio(
                         "店與店配對範圍",
                         ["僅同 OM（可選剩餘退 D001 或不退）", "允許跨 OM（剩餘一律退 D001）"],
-                        key="guide_sku_cross_om",
+                        key=f"{key_prefix}guide_sku_cross_om",
                     )
                     == "允許跨 OM（剩餘一律退 D001）"
                 )
 
         elif goal == "balance":
-            st.caption("此情境無需再回答其他問題：系統按固定存貨上限（預設 10 件）決定需求與超額（不看 Safety Stock），來源由高 Turnday 店舖先出且每輪最多出至 2 間便輪到下一間；上限可於步驟 2 調整。")
+            st.caption("此情境無需再回答其他問題：系統按固定存貨上限（預設 10 件）決定需求與超額（不看 Safety Stock），來源由高 Turnday 店舖先出且每輪最多出至 2 間便輪到下一間；上限可於左側控制面板調整。")
 
     with col_a:
         st.markdown("**第 3 步：推薦模式及說明**")
         rec = recommend_mode(goal, answers)
-        _render_recommendation_card(rec)
+        _render_recommendation_card(rec, key_prefix=key_prefix)
+
+
+render_interactive_advisor = _render_interactive_advisor
 
 
 def _render_cross_mode_essentials() -> None:
@@ -447,11 +455,11 @@ def _render_cross_mode_essentials() -> None:
         st.markdown(
             """
             <div style="background:#FFFFFF;border:1px solid #E2E8F0;border-left:4px solid #0F766E;border-radius:12px;padding:16px 18px;height:100%;">
-                <div style="font-weight:800;font-size:15px;color:#0F172A;margin-bottom:6px;">🛡️ 步驟 2 留貨底線：Safety Stock 抑或 Turnday？</div>
+                <div style="font-weight:800;font-size:15px;color:#0F172A;margin-bottom:6px;">🛡️ 留貨底線：Safety Stock 抑或 Turnday？</div>
                 <ul style="margin:0;padding-left:18px;font-size:13.5px;color:#334155;line-height:1.7;">
                     <li><strong>Safety Stock（預設）</strong>：沿用 Excel 內的固定安全庫存，適合沿用現行標準。</li>
                     <li><strong>Turnday（日均銷量 × N 日）</strong>：高銷量店舖自動提高底線以防斷貨、低銷量店舖調低底線以釋放存貨、<strong>零銷量店舖底線歸零（可全數清出）</strong>。</li>
-                    <li><strong>日數參考</strong>：日常補貨 <code>7–14 日</code>；季節品或長補貨期 <code>21–30 日</code>。請務必核對主頁的 <strong>MTD 銷量截止日期</strong>。</li>
+                    <li><strong>日數參考</strong>：日常補貨 <code>7–14 日</code>；季節品或長補貨期 <code>21–30 日</code>。請務必核對左側控制面板的 <strong>MTD 截止日期</strong>。</li>
                 </ul>
             </div>
             """,
@@ -464,7 +472,7 @@ def _render_cross_mode_essentials() -> None:
                 <div style="font-weight:800;font-size:15px;color:#0F172A;margin-bottom:6px;">⭐ 關注優先店舖（Priority Sites）</div>
                 <ul style="margin:0;padding-left:18px;font-size:13.5px;color:#334155;line-height:1.7;">
                     <li><strong>無需為保護個別重點店舖而轉換模式：</strong>全線 31 個模式均可疊加使用。</li>
-                    <li>上載檔案後，於「🏠 調貨工作台」步驟 2 展開「特別保護／優先補貨店舖」輸入或貼上 Site Code。</li>
+                    <li>於左側控制面板展開「⭐ 特別保護店舖」輸入或貼上 Site Code。</li>
                     <li>列入之店舖自動享有：<strong>接收排最優先 ＋ 受保護禁止轉出</strong>（OM 規則沿用所選模式；留空則不影響原有行為）。</li>
                 </ul>
             </div>

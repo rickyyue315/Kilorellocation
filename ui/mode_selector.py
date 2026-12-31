@@ -1,54 +1,33 @@
 """
-主頁步驟 2：調貨模式選擇、留貨底線與模式專屬參數設定（純顯示層，不改變調貨邏輯）。
+調貨模式共用狀態管理、分組資料、B2/B3 旗標轉換、欄位即時核對與模式摘要卡（純顯示層，不改變調貨邏輯）。
 全介面採用香港繁體書面語。
 """
 
-from datetime import datetime, timedelta
 from typing import Dict, List, Optional, Sequence, Tuple
 
 import pandas as pd
 import streamlit as st
 
-from config import (
-    BALANCE_LIMIT_DEFAULT,
-    FLOOR_BODY_SAFETY,
-    FLOOR_BODY_TURNDAY,
-    TURNDAY_DEFAULT_DAYS,
-    TURNDAY_MAX_DAYS,
-    TURNDAY_MIN_DAYS,
-)
 from models.mode import MODE_DESCRIPTIONS
-from models.mode_registry import (
-    get_mode_def_by_code,
-    get_receive_limit_codes,
-    get_ui_options,
-)
-from services.priority_sites import parse_priority_sites, reconcile_priority_sites
-from services.turnday import describe_coverage
+from models.mode_registry import get_mode_def_by_code, get_ui_options
 from ui.mode_docs import MODE_DOCS
 from ui.mojibake import fix_mojibake_text
 
 
-# 最常見的 6 個業務情境（直接顯示簡介，無需熟記代號）
-_QUICK_SCENARIO_CARDS: List[Tuple[str, str, str]] = [
-    ("A", "日常穩健補貨", "保留安全庫存，RF 最多轉出 20%，最常規穩妥"),
-    ("B2", "優先補給遊客／混合店", "按 Type 欄位優先補給遊客區店舖（T）與混合型店舖（M）"),
-    ("C", "重點補救零／極低庫存", "優先補救現貨加在途僅剩 0 至 1 件的急缺店舖"),
-    ("D2", "無銷量 ND 店舖清貨", "僅由無銷量 ND 店舖調出至缺貨店舖，不動用 RF 存貨"),
-    ("F2", "只補給 Target 目標店舖", "集中補給 Excel 已填寫 Target 數量的指定店舖"),
-    ("E1", "強制調離指定貨品", "將 Excel 標記 ALL 的指定商品全數強制轉出"),
-]
+# B2 / B3 特別模式家族（8 個模式）
+B2_FAMILY_CODES = frozenset({"B2", "B2a", "B2L", "B2La", "B3", "B3a", "B3L", "B3La"})
 
-# 按業務目的分類，減輕一次檢視 31 個模式的負擔
-_MODE_CATEGORIES: List[Tuple[str, Optional[Tuple[str, ...]]]] = [
-    ("全部 (31)", None),
-    ("📦 日常補貨 (A·B)", ("A", "A1", "B", "B2", "B2a", "B2L", "B2La", "B3", "B3a", "B3L", "B3La")),
-    ("🚨 重點補零 (C)", ("C", "C1", "C2")),
-    ("⚖️ 平衡庫存 (BAL)", ("BAL",)),
-    ("🧹 清貨／精簡SKU (D·精簡)", ("D", "D2", "精簡SKU(限同OM)", "精簡SKU(跨OM)", "精簡SKU(退D001)")),
-    ("🎯 指定目標 (F·NST)", ("F", "F2", "F3", "NST")),
-    ("⛔ 強制轉出 (E)", ("E1", "E1b", "E2")),
-    ("🔄 ND 店舖互補", ("ND1", "ND2", "ND3", "ND4")),
+# 側邊欄「快速分類 → 一鍵模式 Pills」分組（除「常用」外共 8 組，精確覆蓋全部 31 個模式）
+MODE_QUICK_GROUPS: List[Tuple[str, Tuple[str, ...]]] = [
+    ("常用", ("A", "B2", "B2a", "C1", "D2", "F2", "NST", "BAL")),
+    ("A·B", ("A", "A1", "B", "B2", "B2a", "B2L", "B2La", "B3", "B3a", "B3L", "B3La")),
+    ("C補0", ("C", "C1", "C2")),
+    ("D清貨", ("D", "D2")),
+    ("F·NST", ("F", "F2", "F3", "NST")),
+    ("E強制", ("E1", "E1b", "E2")),
+    ("ND互補", ("ND1", "ND2", "ND3", "ND4")),
+    ("精簡SKU", ("精簡SKU(限同OM)", "精簡SKU(跨OM)", "精簡SKU(退D001)")),
+    ("BAL", ("BAL",)),
 ]
 
 # 31 個模式的正式書面語摘要：(出貨來源, 接收對象, 適用說明)
@@ -107,6 +86,138 @@ _RISK_BADGE_STYLES = {
 }
 
 
+def parse_b_special_flags(mode_code: str) -> Optional[Tuple[bool, bool, bool]]:
+    """解析 B2/B3 家族模式代號為 (cross_om, protect_t, keep_l_two)；非該家族回傳 None。"""
+    if mode_code not in B2_FAMILY_CODES:
+        return None
+    cross_om = mode_code.startswith("B3")
+    protect_t = mode_code.endswith("a")
+    keep_l_two = "L" in mode_code
+    return cross_om, protect_t, keep_l_two
+
+
+def build_b_special_code(cross_om: bool, protect_t: bool, keep_l_two: bool) -> str:
+    """由三個開關組裝對應的 B2/B3 模式代號。"""
+    prefix = "B3" if cross_om else "B2"
+    l_part = "L" if keep_l_two else ""
+    a_part = "a" if protect_t else ""
+    return f"{prefix}{l_part}{a_part}"
+
+
+def format_mode_pill_label(code: str, group: str) -> str:
+    """於分組 Pills 中將過長代號簡化顯示，節省側邊欄空間。"""
+    if group == "精簡SKU":
+        return {
+            "精簡SKU(限同OM)": "限同OM",
+            "精簡SKU(跨OM)": "跨OM",
+            "精簡SKU(退D001)": "退D001",
+        }.get(code, code)
+    return code
+
+
+def segmented_single(
+    label: str,
+    options: Sequence[str],
+    key: str,
+    default: Optional[str] = None,
+    help: Optional[str] = None,
+    label_visibility: str = "visible",
+) -> str:
+    """防取消單選 segmented_control：再次點擊已選項時自動還原，確保永不回傳 None。"""
+    opts = list(options)
+    fallback = default if (default in opts) else opts[0]
+    last_key = f"_last_{key}"
+
+    if key not in st.session_state or st.session_state[key] not in opts:
+        st.session_state[key] = fallback
+    if last_key not in st.session_state or st.session_state[last_key] not in opts:
+        st.session_state[last_key] = st.session_state[key]
+
+    def _guard_non_empty() -> None:
+        cur = st.session_state.get(key)
+        if cur in opts:
+            st.session_state[last_key] = cur
+        else:
+            st.session_state[key] = st.session_state.get(last_key, fallback)
+
+    val = st.segmented_control(
+        label,
+        options=opts,
+        selection_mode="single",
+        key=key,
+        help=help,
+        label_visibility=label_visibility,
+        on_change=_guard_non_empty,
+        width="stretch",
+    )
+    if val in opts:
+        st.session_state[last_key] = val
+        return val
+    return st.session_state.get(last_key, fallback)
+
+
+def _find_ui_option(mode_code: str, ui_options: List[str]) -> Optional[str]:
+    for opt in ui_options:
+        code = opt.split(":", 1)[0].strip() if ":" in opt else opt.strip()
+        if code == mode_code:
+            return opt
+    return None
+
+
+def resolve_pending_mode_switch() -> str:
+    """於任何元件渲染前統一處理跨元件模式切換請求，確保側邊欄選單、Pills 與摘要同步。"""
+    ui_options = get_ui_options()
+    default_opt = ui_options[0] if ui_options else "A: 保守轉貨"
+    default_code = default_opt.split(":", 1)[0].strip() if ":" in default_opt else default_opt
+
+    pending_code = st.session_state.pop("_pending_mode_code", None)
+    pending_opt = st.session_state.pop("_pending_transfer_mode", None)
+
+    target_code: Optional[str] = None
+    if pending_code:
+        candidate = fix_mojibake_text(str(pending_code)).strip()
+        if _find_ui_option(candidate, ui_options):
+            target_code = candidate
+    elif pending_opt:
+        raw = fix_mojibake_text(str(pending_opt))
+        candidate = raw.split(":", 1)[0].strip() if ":" in raw else raw.strip()
+        if _find_ui_option(candidate, ui_options):
+            target_code = candidate
+
+    if target_code is None:
+        existing = st.session_state.get("_mode_code")
+        if existing and _find_ui_option(str(existing), ui_options):
+            target_code = str(existing)
+        else:
+            target_code = default_code
+
+    target_opt = _find_ui_option(target_code, ui_options) or default_opt
+    st.session_state["_mode_code"] = target_code
+    st.session_state["_selected_transfer_mode"] = target_opt
+    st.session_state["sb_mode_select"] = target_opt
+
+    # 若未指定快篩分組，預設為「常用」；若目前模式在該分組內則高亮對應 pill
+    group_map = dict(MODE_QUICK_GROUPS)
+    cur_group = st.session_state.get("sb_mode_group")
+    if cur_group not in group_map:
+        cur_group = "常用"
+        st.session_state["sb_mode_group"] = cur_group
+
+    if pending_code or pending_opt:
+        # 外部切換若不在目前分組中，自動切至包含該模式的專屬分組，令用戶一眼見到所在分組
+        if target_code not in group_map.get(cur_group, ()):
+            for g_name, g_codes in MODE_QUICK_GROUPS[1:]:
+                if target_code in g_codes:
+                    cur_group = g_name
+                    st.session_state["sb_mode_group"] = cur_group
+                    break
+
+    st.session_state["sb_mode_pill"] = (
+        target_code if target_code in group_map.get(cur_group, ()) else None
+    )
+    return target_code
+
+
 def required_columns_hint(mode_code: str) -> str:
     """回傳該模式的必填特殊欄位說明（正式書面語，不影響邏輯）。"""
     must_have = []
@@ -117,10 +228,59 @@ def required_columns_hint(mode_code: str) -> str:
     if mode_code in ("F", "F2", "F3", "NST"):
         must_have.append("Target（目標補貨件數）")
     if mode_code == "BAL":
-        return "基本欄位；D001 存貨欄位（如 D001 Net Stock Qty (CM)）為選填，I14 報表已包含"
+        return "基本欄位；D001 存貨欄位為選填，I14 報表已包含"
     if not must_have:
         return "僅需基本欄位（Article / OM / RP Type / Site / 庫存 / 銷量 / MOQ）"
-    return "除基本欄位外，Excel 必須包含：" + "、".join(must_have)
+    return "除基本欄位外，須包含：" + "、".join(must_have)
+
+
+def check_mode_column_status(
+    mode_code: str,
+    original_columns: Optional[Sequence[str]] = None,
+    df: Optional[pd.DataFrame] = None,
+) -> Tuple[bool, str]:
+    """回傳 (欄位是否就緒, 精簡單行 HTML 狀態標籤)，供側邊欄即時顯示。"""
+    if df is None and original_columns is None:
+        return True, '<span class="col-check-pill col-check-pill--ok">待上載後自動核對</span>'
+
+    orig_upper = {str(c).strip().upper() for c in (original_columns or [])}
+    df_upper = {str(c).strip().upper() for c in (df.columns if df is not None else [])}
+
+    if mode_code in ("B2", "B2a", "B2L", "B2La", "B3", "B3a", "B3L", "B3La", "E1b"):
+        has_type = ("TYPE" in orig_upper) or ("SHOP NATURE" in orig_upper)
+        if not has_type:
+            return False, '<span class="col-check-pill col-check-pill--missing">✗ 缺少 Type 欄位</span>'
+
+    if mode_code in ("E1", "E1b", "E2"):
+        has_all = ("ALL" in orig_upper) if original_columns is not None else ("ALL" in df_upper)
+        all_count = 0
+        if has_all and df is not None:
+            for col in df.columns:
+                if str(col).strip().upper() == "ALL":
+                    s = df[col]
+                    all_count = int((s.notna() & (s.astype(str).str.strip() != "")).sum())
+                    break
+        if not has_all:
+            return False, '<span class="col-check-pill col-check-pill--missing">✗ 缺少 ALL 欄位</span>'
+        if all_count <= 0:
+            return False, '<span class="col-check-pill col-check-pill--missing">✗ ALL 欄位無標記</span>'
+        return True, f'<span class="col-check-pill col-check-pill--ok">✓ ALL {all_count:,} 筆就緒</span>'
+
+    if mode_code in ("F", "F2", "F3", "NST"):
+        has_target = ("TARGET" in orig_upper) if original_columns is not None else ("TARGET" in df_upper)
+        target_count = 0
+        if has_target and df is not None:
+            for col in df.columns:
+                if str(col).strip().upper() == "TARGET":
+                    target_count = int((pd.to_numeric(df[col], errors="coerce").fillna(0) > 0).sum())
+                    break
+        if not has_target:
+            return False, '<span class="col-check-pill col-check-pill--missing">✗ 缺少 Target 欄位</span>'
+        if target_count <= 0:
+            return False, '<span class="col-check-pill col-check-pill--missing">✗ Target 無正數目標</span>'
+        return True, f'<span class="col-check-pill col-check-pill--ok">✓ Target {target_count:,} 筆就緒</span>'
+
+    return True, '<span class="col-check-pill col-check-pill--ok">✓ 欄位已齊備</span>'
 
 
 def _render_column_check_pills(
@@ -175,433 +335,96 @@ def _render_column_check_pills(
     return "".join(pills)
 
 
-def _find_ui_option(mode_code: str, ui_options: List[str]) -> Optional[str]:
-    for opt in ui_options:
-        code = opt.split(":", 1)[0].strip() if ":" in opt else opt.strip()
-        if code == mode_code:
-            return opt
-    return None
+def describe_extra_params(config: dict) -> str:
+    """將模式專屬參數濃縮為一行摘要（顯示層用）。"""
+    parts = []
+    mode_code = config.get("mode_code")
+    if config.get("b_special_receive_site_limit_option") and mode_code in (
+        "B2", "B2a", "B2L", "B2La", "B3", "B3a", "B3L", "B3La",
+        "E1", "E1b", "E2", "ND1", "ND2", "ND3", "ND4",
+    ):
+        parts.append(f"配對 {config['b_special_receive_site_limit_option']}")
+    if mode_code in ("F2", "F3", "NST"):
+        parts.append("HD 可轉出" if config.get("f2_allow_hd_transfer") else "HD 不轉出")
+    if config.get("f_fulfill_small_first"):
+        parts.append("小型目標優先")
+    if mode_code == "NST" and config.get("nst_max_source_shops"):
+        parts.append(f"轉出 ≤ {config['nst_max_source_shops']} 店")
+    if mode_code == "D2":
+        _d2 = {"unlimited": "不限店數", "2site_original": "限 2 店（原設定）", "2site_optimized": "限 2 店（優化版）"}
+        parts.append(_d2.get(config.get("d2_site_limit_mode"), ""))
+    if mode_code == "C1":
+        parts.append(f"補貨門檻 ≤ {config.get('c1_threshold')}")
+    if mode_code in ("C", "C1", "C2"):
+        parts.append(f"每店上限 {config.get('c1_ceiling')} 件")
+    if mode_code == "精簡SKU(限同OM)":
+        parts.append("剩餘退 D001" if config.get("sku_return_d001", True) else "剩餘不退 D001")
+    if mode_code == "BAL":
+        parts.append(f"存貨上限 {config.get('balance_limit', 10)} 件")
+    return " · ".join(p for p in parts if p)
 
 
-def _sync_selected_transfer_mode() -> None:
-    """將下拉選單變更同步至不受 widget 卸載影響的持久鍵。"""
-    val = st.session_state.get("transfer_mode")
-    if val:
-        st.session_state["_selected_transfer_mode"] = val
-
-
-def render_step2_mode_and_config(
+def render_active_mode_card(
+    mode_code: str,
     df: Optional[pd.DataFrame] = None,
     original_columns: Optional[Sequence[str]] = None,
-) -> Dict:
-    """渲染主頁步驟 2：調貨模式選擇、即時欄位核對、留貨底線、模式專屬參數與關注優先店舖。"""
-    ui_options = get_ui_options()
-
-    pending_mode = st.session_state.pop("_pending_transfer_mode", None)
-    if pending_mode and pending_mode in ui_options:
-        st.session_state["_selected_transfer_mode"] = pending_mode
-        st.session_state["transfer_mode"] = pending_mode
-    pending_notice = st.session_state.pop("_pending_transfer_mode_notice", None)
-    if pending_notice:
-        st.session_state["_last_applied_notice"] = pending_notice
-        st.success(f"🧭 已為您套用模式：**{pending_notice}**")
-
-    # 從持久鍵還原（避免未上載檔案時 selectbox 未渲染導致 Streamlit 清除 widget state）
-    durable_opt = st.session_state.get("_selected_transfer_mode")
-    if durable_opt in ui_options and st.session_state.get("transfer_mode") != durable_opt:
-        if "transfer_mode" not in st.session_state or st.session_state.get("transfer_mode") not in ui_options:
-            st.session_state["transfer_mode"] = durable_opt
-
-    if "transfer_mode" not in st.session_state or st.session_state["transfer_mode"] not in ui_options:
-        fallback = durable_opt if durable_opt in ui_options else ui_options[0]
-        st.session_state["transfer_mode"] = fallback
-        st.session_state["_selected_transfer_mode"] = fallback
-
-    current_opt = fix_mojibake_text(str(st.session_state["transfer_mode"]))
-    st.session_state["_selected_transfer_mode"] = current_opt
-    current_code = current_opt.split(":", 1)[0].strip() if ":" in current_opt else current_opt.strip()
-
-    # ── 1. 常用業務情境快選（直接展示簡介）─────────────────────────
-    st.markdown("**① 快速選擇常用情境**（無需熟記代號；如需進一步比較，可切換上方「🧭 模式導覽與說明」分頁）")
-    card_cols = st.columns(3)
-    for idx, (q_code, q_title, q_desc) in enumerate(_QUICK_SCENARIO_CARDS):
-        with card_cols[idx % 3]:
-            is_active = (current_code == q_code)
-            btn_type = "primary" if is_active else "secondary"
-            label = f"{'✓ ' if is_active else ''}{q_code} · {q_title}"
-            if st.button(label, key=f"quick_mode_{q_code}", type=btn_type, width="stretch", help=q_desc):
-                target_opt = _find_ui_option(q_code, ui_options)
-                if target_opt:
-                    st.session_state["_selected_transfer_mode"] = target_opt
-                    st.session_state["transfer_mode"] = target_opt
-                    st.rerun()
-            st.markdown(f'<div class="scenario-caption">{q_desc}</div>', unsafe_allow_html=True)
-
-    # ── 2. 按目的篩選 + 完整模式選單 + 結構化摘要與即時欄位核對 ──────
-    cat_labels = [c[0] for c in _MODE_CATEGORIES]
-    selected_cat = st.radio(
-        "按業務目的篩選模式列表",
-        options=cat_labels,
-        horizontal=True,
-        key="mode_category_filter",
-        help="可先按業務目的縮小下拉選單範圍，更快速定位所需模式。",
+    extra_params_text: str = "",
+    show_rules_expander: bool = True,
+) -> None:
+    """於主畫面呈現目前模式的結構化摘要卡（含出貨/接收流向、風險、欄位核對與選配完整規則）。"""
+    mode_def = get_mode_def_by_code(mode_code)
+    mode_short = mode_def.name if mode_def else mode_code
+    mode_desc = MODE_DESCRIPTIONS.get(f"{mode_code}: {mode_short}", "")
+    is_cross_om = bool(mode_def and mode_def.cross_om_matching)
+    scope_badge = (
+        '<span class="mode-scope-badge mode-scope-badge--cross">可跨區配對（跨 OM）</span>'
+        if is_cross_om
+        else '<span class="mode-scope-badge mode-scope-badge--same">僅限同區（同 OM）</span>'
     )
-    cat_codes = dict(_MODE_CATEGORIES).get(selected_cat)
-    if cat_codes is None:
-        filtered_options = ui_options
-    else:
-        filtered_options = [
-            opt for opt in ui_options
-            if (opt.split(":", 1)[0].strip() if ":" in opt else opt.strip()) in cat_codes
-        ]
-        # 若目前模式不屬於所選分類，保留目前模式於選單最前，避免強制切換
-        if current_opt not in filtered_options and current_opt in ui_options:
-            filtered_options = [current_opt] + filtered_options
+    risk_level = _MODE_RISK_LEVEL.get(mode_code, "中")
+    r_bg, r_fg, r_bd = _RISK_BADGE_STYLES.get(risk_level, ("#F8FAFC", "#475569", "#E2E8F0"))
+    risk_badge = (
+        f'<span style="display:inline-block;font-size:0.74rem;font-weight:700;padding:2px 9px;'
+        f'border-radius:999px;background:{r_bg};color:{r_fg};border:1px solid {r_bd};">風險：{risk_level}</span>'
+    )
+    src_txt, dst_txt, tip_txt = _BUYER_MODE_SUMMARY.get(
+        mode_code, ("依規則識別過剩存貨店舖", "依規則識別缺貨店舖", mode_desc)
+    )
+    col_check_html = (
+        _render_column_check_pills(mode_code, original_columns=original_columns, df=df)
+        if (df is not None or original_columns is not None)
+        else f'<span style="color:var(--text-secondary);">{required_columns_hint(mode_code)}</span>'
+    )
+    params_html = (
+        f'<div class="mode-col-check" style="margin-top:6px;"><strong style="color:var(--text-primary);">⚙️ 目前參數：</strong>'
+        f'<span style="color:var(--text-secondary);">{extra_params_text}</span></div>'
+        if extra_params_text
+        else ""
+    )
 
-    sel_col, info_col = st.columns([1.0, 1.55], gap="medium")
-    with sel_col:
-        transfer_mode = st.selectbox(
-            "② 選擇或搜尋調貨模式（支援輸入代號或關鍵字）",
-            options=filtered_options,
-            key="transfer_mode",
-            on_change=_sync_selected_transfer_mode,
-            help="可直接輸入模式代號（例如 D2、F3、NST）或中文名稱搜尋。",
-        )
-        transfer_mode = fix_mojibake_text(transfer_mode)
-        st.session_state["_selected_transfer_mode"] = transfer_mode
-        mode_code = transfer_mode.split(":", 1)[0].strip() if ":" in transfer_mode else transfer_mode.strip()
+    st.markdown(
+        f'<div class="mode-info-pill">'
+        f'  <div class="mode-info-pill__header">'
+        f'    <div class="mode-info-pill__title"><span class="mode-info-pill__code">{mode_code}</span>{mode_short}</div>'
+        f'    <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">{scope_badge}{risk_badge}</div>'
+        f'  </div>'
+        f'  <div class="mode-flow-grid">'
+        f'    <div class="mode-flow-box mode-flow-box--src">'
+        f'      <div class="mode-flow-box__label">📤 出貨來源</div>'
+        f'      <div>{src_txt}</div>'
+        f'    </div>'
+        f'    <div class="mode-flow-box mode-flow-box--dst">'
+        f'      <div class="mode-flow-box__label">📥 接收對象</div>'
+        f'      <div>{dst_txt}</div>'
+        f'    </div>'
+        f'  </div>'
+        f'  <div class="mode-tip-line">💡 <strong>適用說明：</strong>{tip_txt}</div>'
+        f'  <div class="mode-col-check"><strong style="color:var(--text-primary);">🧾 檔案欄位核對：</strong>{col_check_html}</div>'
+        f'  {params_html}'
+        f'</div>',
+        unsafe_allow_html=True,
+    )
 
+    if show_rules_expander:
         with st.expander(f"📖 查看「{mode_code}」完整規則說明", expanded=False):
-            st.markdown(MODE_DOCS.get(mode_code, "（此模式暫無詳細說明，請參閱上方「🧭 模式導覽與說明」分頁。）"))
-
-    with info_col:
-        mode_def = get_mode_def_by_code(mode_code)
-        mode_short = mode_def.name if mode_def else mode_code
-        mode_desc = MODE_DESCRIPTIONS.get(transfer_mode, "")
-        is_cross_om = bool(mode_def and mode_def.cross_om_matching)
-        scope_badge = (
-            '<span class="mode-scope-badge mode-scope-badge--cross">可跨區配對（跨 OM）</span>'
-            if is_cross_om
-            else '<span class="mode-scope-badge mode-scope-badge--same">僅限同區（同 OM）</span>'
-        )
-        risk_level = _MODE_RISK_LEVEL.get(mode_code, "中")
-        r_bg, r_fg, r_bd = _RISK_BADGE_STYLES.get(risk_level, ("#F8FAFC", "#475569", "#E2E8F0"))
-        risk_badge = (
-            f'<span style="display:inline-block;font-size:0.74rem;font-weight:700;padding:2px 9px;'
-            f'border-radius:999px;background:{r_bg};color:{r_fg};border:1px solid {r_bd};">風險：{risk_level}</span>'
-        )
-        src_txt, dst_txt, tip_txt = _BUYER_MODE_SUMMARY.get(
-            mode_code, ("依規則識別過剩存貨店舖", "依規則識別缺貨店舖", mode_desc)
-        )
-        col_pills = _render_column_check_pills(mode_code, original_columns=original_columns, df=df)
-
-        st.markdown(
-            f'<div class="mode-info-pill">'
-            f'  <div class="mode-info-pill__header">'
-            f'    <div class="mode-info-pill__title"><span class="mode-info-pill__code">{mode_code}</span>{mode_short}</div>'
-            f'    <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">{scope_badge}{risk_badge}</div>'
-            f'  </div>'
-            f'  <div class="mode-flow-grid">'
-            f'    <div class="mode-flow-box mode-flow-box--src">'
-            f'      <div class="mode-flow-box__label">📤 出貨來源</div>'
-            f'      <div>{src_txt}</div>'
-            f'    </div>'
-            f'    <div class="mode-flow-box mode-flow-box--dst">'
-            f'      <div class="mode-flow-box__label">📥 接收對象</div>'
-            f'      <div>{dst_txt}</div>'
-            f'    </div>'
-            f'  </div>'
-            f'  <div class="mode-tip-line">💡 <strong>適用說明：</strong>{tip_txt}</div>'
-            f'  <div class="mode-col-check"><strong style="color:var(--text-primary);">🧾 檔案欄位核對：</strong>{col_pills}</div>'
-            f'</div>',
-            unsafe_allow_html=True,
-        )
-
-    # ── 3. 重點設定：留貨底線 & 模式專屬參數 ──────────────────────────
-    st.markdown("<div style='height:8px'></div>", unsafe_allow_html=True)
-    col_floor, col_params = st.columns([1, 1.15], gap="large")
-
-    with col_floor:
-        st.markdown(
-            '<div class="setting-focus-banner">'
-            '<span class="setting-focus-banner__title">③ 留貨底線設定（每間店舖最少保留存貨）</span>'
-            '<span class="setting-focus-banner__tag">核心設定</span>'
-            '</div>',
-            unsafe_allow_html=True,
-        )
-        _floor_opts = ["Safety Stock（現行版本）", "Turnday（日均銷量×日數）"]
-        if "floor_body_option" not in st.session_state or st.session_state["floor_body_option"] not in _floor_opts:
-            st.session_state["floor_body_option"] = _floor_opts[0]
-        floor_body_option = st.radio(
-            "留貨底線（保底主體）",
-            _floor_opts,
-            key="floor_body_option",
-            label_visibility="collapsed",
-            help="決定系統如何計算每間店舖最少須保留的存貨量；超出此底線的存貨方可調出。",
-        )
-        if floor_body_option == "Turnday（日均銷量×日數）":
-            floor_body = FLOOR_BODY_TURNDAY
-            st.markdown(
-                '<div class="setting-focus-note">'
-                '⚠️ <strong>已選用 Turnday 動態留貨底線：</strong>系統按「日均銷量 × 設定日數」計算留貨底線（高銷量店舖留貨較多，零銷量店舖底線歸零）。<strong>請確認以下兩項設定：</strong>'
-                '</div>',
-                unsafe_allow_html=True,
-            )
-            t_col1, t_col2 = st.columns(2)
-            with t_col1:
-                if "turnday_days" not in st.session_state:
-                    st.session_state["turnday_days"] = TURNDAY_DEFAULT_DAYS
-                turnday_days = st.number_input(
-                    "留貨日數（日）",
-                    min_value=TURNDAY_MIN_DAYS,
-                    max_value=TURNDAY_MAX_DAYS,
-                    step=1,
-                    key="turnday_days",
-                    help="例如填寫 14，即每間店舖最少保留足夠 14 日銷售的存貨量。",
-                )
-            with t_col2:
-                if "mtd_as_of_date" not in st.session_state:
-                    st.session_state["mtd_as_of_date"] = (datetime.now() - timedelta(days=1)).date()
-                mtd_as_of_date = st.date_input(
-                    "銷量數據截止日期（MTD）",
-                    key="mtd_as_of_date",
-                    help="請填寫 Excel 內本月累計銷量（MTD）所涵蓋的截止日期（一般為昨日 T-1），供系統計算日均銷量。",
-                )
-            st.caption(f"📅 {describe_coverage(mtd_as_of_date)}")
-        else:
-            floor_body = FLOOR_BODY_SAFETY
-            turnday_days = None
-            mtd_as_of_date = st.session_state.get("mtd_as_of_date", (datetime.now() - timedelta(days=1)).date())
-            st.session_state.pop("turnday_days", None)
-            st.markdown(
-                '<div class="setting-focus-note">'
-                '✅ <strong>說明：</strong>直接沿用 Excel 內的 <strong>Safety Stock（安全庫存）</strong>作為留貨底線，無需額外輸入日期，最為簡便穩妥。'
-                '</div>',
-                unsafe_allow_html=True,
-            )
-
-    with col_params:
-        st.markdown(
-            '<div class="setting-focus-banner setting-focus-banner--params">'
-            '<span class="setting-focus-banner__title">④ 此模式專屬設定</span>'
-            '<span class="setting-focus-banner__tag">模式參數</span>'
-            '</div>',
-            unsafe_allow_html=True,
-        )
-        b_special_max_receive_sites_per_source: Optional[int] = None
-        b_special_receive_site_limit_option = "最多 2 間"
-        sku_return_d001 = True
-        has_mode_params = False
-
-        if mode_code in get_receive_limit_codes():
-            has_mode_params = True
-            _b_limit_opts = ["優先 1 間", "最多 2 間", "不限制"]
-            if "b_special_receive_site_limit_option" not in st.session_state or st.session_state["b_special_receive_site_limit_option"] not in _b_limit_opts:
-                st.session_state["b_special_receive_site_limit_option"] = _b_limit_opts[1]
-            b_special_receive_site_limit_option = st.radio(
-                "單一出貨店舖最多配對的接收店舖數目",
-                _b_limit_opts,
-                horizontal=True,
-                key="b_special_receive_site_limit_option",
-                help="控制同一 SKU 下，每間出貨店舖最多拆分予多少間接收店舖，減少分店執貨及包裝次數。",
-            )
-            st.caption("💡 預設「最多 2 間」：每間出貨店舖同一商品最多拆分予 2 間店舖，有助減輕門市執貨負擔。")
-            if b_special_receive_site_limit_option == "優先 1 間":
-                b_special_max_receive_sites_per_source = 1
-            elif b_special_receive_site_limit_option == "最多 2 間":
-                b_special_max_receive_sites_per_source = 2
-        else:
-            st.session_state.pop("b_special_receive_site_limit_option", None)
-
-        f2_allow_hd_transfer = False
-        if mode_code in ("F2", "F3", "NST"):
-            has_mode_params = True
-            _f2_hd_opts = ["HD 不能轉出（預設）", "HD 可轉出（最後優先）"]
-            if "f2_hd_transfer_option" not in st.session_state or st.session_state["f2_hd_transfer_option"] not in _f2_hd_opts:
-                st.session_state["f2_hd_transfer_option"] = _f2_hd_opts[0]
-            f2_hd_option = st.radio(
-                "HD 分區店舖可否跨區調貨至 HA / HB / HC 分區？",
-                _f2_hd_opts,
-                horizontal=True,
-                key="f2_hd_transfer_option",
-                help="決定 HD 分區的多餘存貨能否跨區支援 HA / HB / HC 目標店舖。",
-            )
-            st.caption("💡 選擇「HD 可轉出」時，僅於其他分區貨源不足的情況下，才最後由 HD 分區調出。")
-            if f2_hd_option == "HD 可轉出（最後優先）":
-                f2_allow_hd_transfer = True
-        else:
-            st.session_state.pop("f2_hd_transfer_option", None)
-
-        f_fulfill_small_first = False
-        if mode_code in ("F", "F2", "F3", "NST"):
-            has_mode_params = True
-            if "f_fulfill_small_first" not in st.session_state:
-                st.session_state["f_fulfill_small_first"] = False
-            f_fulfill_small_first = st.checkbox(
-                "優先滿足需求較小的目標店舖（小型目標優先）",
-                key="f_fulfill_small_first",
-                help="預設先滿足需求量最大的目標店舖；勾選後會優先補齊需求較小的店舖，提高達標店舖數目。",
-            )
-        else:
-            st.session_state.pop("f_fulfill_small_first", None)
-
-        nst_max_source_shops = None
-        if mode_code == "NST":
-            has_mode_params = True
-            _nst_opts = ["10 間", "20 間", "不限制"]
-            if "nst_shop_limit_option" not in st.session_state or st.session_state["nst_shop_limit_option"] not in _nst_opts:
-                st.session_state["nst_shop_limit_option"] = _nst_opts[2]
-            nst_shop_limit_option = st.radio(
-                "同一 SKU 最多由多少間店舖調出？",
-                _nst_opts,
-                horizontal=True,
-                key="nst_shop_limit_option",
-            )
-            st.caption("💡 限制每款商品的調出店舖總數，有助減少收貨門市的對單及點收次數。")
-            if nst_shop_limit_option == "10 間":
-                nst_max_source_shops = 10
-            elif nst_shop_limit_option == "20 間":
-                nst_max_source_shops = 20
-        else:
-            st.session_state.pop("nst_shop_limit_option", None)
-
-        if mode_code == "精簡SKU(限同OM)":
-            has_mode_params = True
-            _sku_ret_opts = ["退回 D001（預設）", "不退 D001（留在店舖）"]
-            if "sku_return_d001_option" not in st.session_state or st.session_state["sku_return_d001_option"] not in _sku_ret_opts:
-                st.session_state["sku_return_d001_option"] = _sku_ret_opts[0]
-            sku_return_option = st.radio(
-                "店舖間配對後如尚有剩餘存貨，應如何處理？",
-                _sku_ret_opts,
-                horizontal=True,
-                key="sku_return_d001_option",
-            )
-            st.caption("💡 選擇「退回 D001」會將未能配對的餘額建議退回中央倉；選擇「不退」則保留於原店舖。")
-            sku_return_d001 = (sku_return_option == "退回 D001（預設）")
-        else:
-            st.session_state.pop("sku_return_d001_option", None)
-
-        d2_site_limit_mode = "unlimited"
-        if mode_code == "D2":
-            has_mode_params = True
-            _d2_opts = ["不限店舖數量（原有設定）", "限制2間店舖接收（原有設定）", "限制2間店舖接收（優化版）"]
-            if "d2_site_limit_option" not in st.session_state or st.session_state["d2_site_limit_option"] not in _d2_opts:
-                st.session_state["d2_site_limit_option"] = _d2_opts[0]
-            d2_option = st.radio(
-                "每間清貨店舖最多配對的接收店舖數目",
-                _d2_opts,
-                key="d2_site_limit_option",
-            )
-            st.caption("💡 如欲減少清貨店舖的打包箱數，可選「限制 2 間」；「優化版」會將每店接收量放大至 2 倍以維持總清貨量。")
-            if d2_option == "限制2間店舖接收（原有設定）":
-                d2_site_limit_mode = "2site_original"
-            elif d2_option == "限制2間店舖接收（優化版）":
-                d2_site_limit_mode = "2site_optimized"
-        else:
-            st.session_state.pop("d2_site_limit_option", None)
-
-        c1_threshold = 1
-        c1_ceiling = 3
-        if mode_code == "C1":
-            has_mode_params = True
-            if "c1_threshold" not in st.session_state:
-                st.session_state["c1_threshold"] = 1
-            c1_threshold = st.number_input(
-                "補貨門檻 N（僅補給「現貨＋在途 ≤ N 件」的店舖）",
-                min_value=0, max_value=100, step=1,
-                key="c1_threshold",
-                help="預設為 1（補給總庫存 0 或 1 件的店舖）；如設為 0，則只補救完全零庫存店舖。",
-            )
-        else:
-            st.session_state.pop("c1_threshold", None)
-
-        if mode_code in ("C", "C1", "C2"):
-            has_mode_params = True
-            if "c1_ceiling" not in st.session_state:
-                st.session_state["c1_ceiling"] = 3
-            c1_ceiling = st.slider(
-                "每間出貨店舖單次轉出上限（件）",
-                min_value=3, max_value=10, step=1,
-                key="c1_ceiling",
-                help="提高上限可由少數高存貨店舖集中調出較多件數，減少涉及出貨的店舖總數。",
-            )
-            st.caption("💡 預設每店最多轉出 3 件；如欲減少調出店舖數目，可酌情調高。")
-        else:
-            st.session_state.pop("c1_ceiling", None)
-
-        balance_limit = BALANCE_LIMIT_DEFAULT
-        if mode_code == "BAL":
-            has_mode_params = True
-            if "balance_limit" not in st.session_state:
-                st.session_state["balance_limit"] = BALANCE_LIMIT_DEFAULT
-            balance_limit = st.number_input(
-                "存貨上限 N（現貨＋在途少於 N 件才有需求；預設 10 件）",
-                min_value=1, max_value=100, step=1,
-                key="balance_limit",
-                help="總存貨（現貨＋在途）達 N 件或以上的店舖不會有需求，即使高銷量；總存貨高於 N 件的超額部分可轉出，ND 淨存貨全數轉出。",
-            )
-            st.caption("💡 預設上限 10 件：10 件或以上（包括高銷量店）不會接收；少於 10 件的 RF 店舖才有需求，不看銷量與 Safety Stock。")
-        else:
-            st.session_state.pop("balance_limit", None)
-
-        if not has_mode_params:
-            st.markdown(
-                '<div class="setting-focus-note">'
-                '✨ <strong>此模式無需額外設定</strong>，可直接按下方「🎯 生成調貨建議」開始分析。'
-                '</div>',
-                unsafe_allow_html=True,
-            )
-
-    # ── 4. 關注優先店舖（選填，預設收起）────────────────────────────
-    matched_priority_sites: List[str] = []
-    unmatched_priority_sites: List[str] = []
-    with st.expander(
-        "⭐ 進階選填：指定「特別保護／優先補貨」店舖（適用於新開張或推廣重點店舖）",
-        expanded=bool(st.session_state.get("priority_sites_raw", "").strip()),
-    ):
-        st.caption("💡 輸入店舖編號（Site Code）後，該批店舖將於計算時享有「最優先接收補貨」及「禁止轉出存貨」保護。如無特別需要可留空。")
-        priority_sites_raw = st.text_area(
-            "輸入或由 Excel 貼上店舖編號（支援換行、逗號或空格分隔）",
-            key="priority_sites_raw",
-            height=72,
-            placeholder="例如：HA01, HB05（留空則完全沿用所選模式原有規則）",
-        )
-        parsed_priority_sites = parse_priority_sites(priority_sites_raw)
-        if df is not None and "Site" in df.columns:
-            matched_priority_sites, unmatched_priority_sites = reconcile_priority_sites(
-                parsed_priority_sites, df["Site"].dropna().unique()
-            )
-        else:
-            matched_priority_sites = parsed_priority_sites
-
-        if matched_priority_sites:
-            preview = "、".join(matched_priority_sites[:12])
-            if len(matched_priority_sites) > 12:
-                preview += f" 等 {len(matched_priority_sites)} 間"
-            st.success(f"⭐ 已啟用特別保護店舖（{len(matched_priority_sites)} 間）：{preview}")
-        if unmatched_priority_sites:
-            miss = "、".join(unmatched_priority_sites[:12])
-            if len(unmatched_priority_sites) > 12:
-                miss += f" 等 {len(unmatched_priority_sites)} 個"
-            st.warning(f"⚠️ 以下店舖編號並不存在於本次上載的 Excel 檔案中，系統將予略過：{miss}")
-
-    return {
-        "mode_code": mode_code,
-        "transfer_mode": transfer_mode,
-        "floor_body": floor_body,
-        "floor_body_option": floor_body_option,
-        "turnday_days": turnday_days,
-        "mtd_as_of_date": mtd_as_of_date,
-        "b_special_max_receive_sites_per_source": b_special_max_receive_sites_per_source,
-        "b_special_receive_site_limit_option": b_special_receive_site_limit_option,
-        "f2_allow_hd_transfer": f2_allow_hd_transfer,
-        "d2_site_limit_mode": d2_site_limit_mode,
-        "c1_threshold": c1_threshold,
-        "c1_ceiling": c1_ceiling,
-        "f_fulfill_small_first": f_fulfill_small_first,
-        "nst_max_source_shops": nst_max_source_shops,
-        "sku_return_d001": sku_return_d001,
-        "balance_limit": int(balance_limit),
-        "matched_priority_sites": matched_priority_sites,
-        "priority_sites_raw": priority_sites_raw,
-    }
+            st.markdown(MODE_DOCS.get(mode_code, "（此模式暫無詳細說明，請參閱上方「🧭 模式導覽與完整說明」分頁。）"))

@@ -434,4 +434,4 @@ class TestServicesAndUIFixes:
         assert found is True
 
     def test_config_version_is_bumped(self):
-        assert config.VERSION == "v2.41.3"
+        assert config.VERSION == "v2.42.0"

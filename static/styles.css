@@ -92,10 +92,11 @@ html, body, .stApp {
 section[data-testid="stSidebar"] {
     background-color: var(--bg-surface) !important;
     border-right: 1px solid var(--border-default) !important;
-    box-shadow: 4px 0 24px rgba(15, 23, 42, 0.08);
+    box-shadow: 4px 0 24px rgba(15, 23, 42, 0.06);
+    min-width: 330px !important;
 }
 section[data-testid="stSidebar"] .block-container {
-    padding: var(--space-5) !important;
+    padding: 14px 16px 20px !important;
 }
 
 /* 側邊欄文字自動換行 */
@@ -1214,6 +1215,99 @@ code, pre, .stCode {
     padding: var(--space-3) var(--space-4);
     margin: var(--space-3) 0;
     box-shadow: var(--shadow-sm);
+}
+
+/* ── 25e. Control Dock (v2.42.0) & Compact Header & Sync Bar ── */
+.app-header--compact {
+    margin: 0 0 8px 0 !important;
+    padding-bottom: 8px !important;
+    gap: 12px !important;
+}
+.app-header--compact .app-header__logo {
+    width: 40px !important;
+    height: 40px !important;
+}
+.app-header--compact .app-header__title {
+    font-size: 1.32rem !important;
+}
+.app-header--compact .app-header__subtitle {
+    font-size: 0.80rem !important;
+    margin-top: 1px !important;
+}
+
+.sb-file-card {
+    background: var(--bg-canvas);
+    border: 1px solid var(--border-default);
+    border-left: 3px solid var(--success);
+    border-radius: var(--radius-md);
+    padding: 8px 10px;
+    margin-bottom: 6px;
+}
+.sb-file-card__name {
+    font-size: 0.82rem;
+    font-weight: 700;
+    color: var(--text-primary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.sb-file-card__meta {
+    font-size: 0.74rem;
+    color: var(--text-muted);
+    margin-top: 2px;
+}
+
+.sb-section-label {
+    font-size: 0.84rem;
+    font-weight: 800;
+    color: var(--text-primary);
+    letter-spacing: 0.01em;
+    padding-top: 6px;
+    margin: 8px 0 4px 0;
+    border-top: 1px solid var(--border-default);
+}
+.sb-b-toggles-title {
+    font-size: 0.77rem;
+    font-weight: 700;
+    color: var(--brand-orange-3);
+    background: var(--warning-bg);
+    border: 1px solid var(--border-accent);
+    border-radius: var(--radius-sm);
+    padding: 4px 8px;
+    margin: 4px 0 6px 0;
+}
+
+.sb-sync-pill {
+    font-size: 0.76rem;
+    font-weight: 700;
+    border-radius: var(--radius-sm);
+    padding: 6px 10px;
+    margin-bottom: 6px;
+    text-align: center;
+}
+.sb-sync-pill--dirty {
+    background: var(--warning-bg);
+    color: var(--brand-orange-3);
+    border: 1px solid var(--border-accent);
+}
+.sb-sync-pill--ok {
+    background: var(--success-bg);
+    color: var(--success);
+    border: 1px solid rgba(5, 150, 105, 0.28);
+}
+
+.sync-alert-bar {
+    background: #FFFBEB;
+    border: 1px solid #FDE68A;
+    border-left: 4px solid var(--brand-orange);
+    border-radius: var(--radius-md);
+    padding: 10px 14px;
+    margin-bottom: 8px;
+    font-size: 0.84rem;
+    color: var(--text-primary);
+    display: flex;
+    align-items: center;
+    min-height: 44px;
 }
 
 /* ── 25. prefers-reduced-motion ── */

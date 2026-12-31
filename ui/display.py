@@ -15,6 +15,7 @@ from config import (
     MAX_UPLOAD_MB,
 )
 from models.mode_registry import get_mode_families
+from ui.mode_selector import segmented_single
 
 
 def _is_b_special_mode(mode: Optional[str]) -> bool:
@@ -605,26 +606,27 @@ def render_results_by_priority(
             unsafe_allow_html=True,
         )
 
-    # 優先級圖例（明確解釋紅／黃／綠燈含義）
-    st.markdown(
-        '<div class="priority-legend">'
-        '<strong>優先級說明：</strong>'
-        '<span><strong style="color:#DC2626;">🔴 高優先</strong>（急缺貨／重點補救項目）</span>'
-        '<span><strong style="color:#D97706;">🟡 中優先</strong>（一般補貨／庫存平衡項目）</span>'
-        '<span><strong style="color:#059669;">🟢 低優先</strong>（緩衝補充／常規清貨項目）</span>'
-        '</div>',
-        unsafe_allow_html=True,
-    )
-
-    # 視圖切換（預設精簡中文 9 欄，可一鍵切換完整專業版）
-    view_mode = st.radio(
-        "表格檢視模式",
-        ["精簡檢視（中文核心欄位）", "完整檢視（對應 Excel 全部欄位）"],
-        index=0,
-        horizontal=True,
-        key=f"rec_view_mode_{current_run_key}",
-        help="「精簡檢視」整合出貨前→後及收貨前→後，無需橫向長捲動；匯出 Excel 時一律保留完整欄位。",
-    )
+    # 優先級圖例 + 精簡/完整分段切換（緊湊並排）
+    leg_col, view_col = st.columns([2.2, 1.4], gap="small")
+    with leg_col:
+        st.markdown(
+            '<div class="priority-legend" style="margin-bottom:4px;">'
+            '<strong>優先級：</strong>'
+            '<span><strong style="color:#DC2626;">🔴 高優先</strong>（急缺／重點）</span>'
+            '<span><strong style="color:#D97706;">🟡 中優先</strong>（一般補貨）</span>'
+            '<span><strong style="color:#059669;">🟢 低優先</strong>（緩衝／清貨）</span>'
+            '</div>',
+            unsafe_allow_html=True,
+        )
+    with view_col:
+        view_mode = segmented_single(
+            "表格檢視模式",
+            ["精簡檢視（中文核心）", "完整檢視（Excel 全欄）"],
+            key=f"rec_view_mode_{current_run_key}",
+            default="精簡檢視（中文核心）",
+            label_visibility="collapsed",
+            help="「精簡檢視」整合出貨前→後及收貨前→後，無需橫向長捲動；匯出 Excel 時一律保留完整欄位。",
+        )
     is_compact = view_mode.startswith("精簡")
 
     # 多維篩選列（關鍵字 + 優先級 + OM 分區）
@@ -1006,22 +1008,28 @@ def render_results_workspace(
     mode: str,
     statistics: dict,
     gap_report: dict,
+    df_raw: Optional[pd.DataFrame] = None,
+    processing_stats: Optional[dict] = None,
 ):
-    """以 4 個結構化分頁呈現分析結果（取代多層垂直折疊面板）。"""
+    """以結構化分頁呈現分析結果（調貨清單／圖表總覽／缺口分析／商品與 OM 統計／原始資料）。"""
     gap_summary = (gap_report or {}).get("summary", {})
     dest_gaps = int(gap_summary.get("total_dest_gaps", 0) or 0)
     gap_tab_label = f"⚠️ 缺口分析（{dest_gaps:,} 項未滿）" if dest_gaps > 0 else "✅ 缺口分析"
 
-    tab_list, tab_charts, tab_gap, tab_stats = st.tabs(
-        [
-            f"📋 調貨清單（{len(recommendations):,}）",
-            "📊 圖表總覽",
-            gap_tab_label,
-            "📈 商品與 OM 統計",
-        ]
-    )
+    tab_labels = [
+        f"📋 調貨清單（{len(recommendations):,}）",
+        "📊 圖表總覽",
+        gap_tab_label,
+        "📈 商品與 OM 統計",
+    ]
+    has_raw_tab = df_raw is not None and processing_stats is not None
+    if has_raw_tab:
+        n_raw_rows = int(processing_stats.get("processed_stats", {}).get("total_rows", len(df_raw)))
+        tab_labels.append(f"📄 原始資料（{n_raw_rows:,} 行）")
 
-    with tab_list:
+    tabs = st.tabs(tab_labels)
+
+    with tabs[0]:
         render_results_by_priority(
             recommendations,
             df,
@@ -1030,14 +1038,18 @@ def render_results_workspace(
             show_section_header=False,
         )
 
-    with tab_charts:
+    with tabs[1]:
         render_charts(statistics, inside_expander=False)
 
-    with tab_gap:
+    with tabs[2]:
         render_gap_report(gap_report, current_run_key=current_run_key, inside_expander=False)
 
-    with tab_stats:
+    with tabs[3]:
         render_statistics(statistics, inside_expander=False)
+
+    if has_raw_tab:
+        with tabs[4]:
+            render_data_preview(df_raw, processing_stats)
 
 
 def render_download_button(excel_data: bytes, excel_filename: str, current_run_key: str, key_prefix: str = "download_excel"):

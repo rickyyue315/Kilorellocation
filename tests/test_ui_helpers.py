@@ -10,6 +10,15 @@ from models.mode_registry import (
 )
 from ui.mode_docs import MODE_DOCS, GENERAL_DOCS
 from ui.display import _build_display_data, _build_compact_display_data
+from ui.mode_selector import (
+    B2_FAMILY_CODES,
+    MODE_QUICK_GROUPS,
+    build_b_special_code,
+    check_mode_column_status,
+    describe_extra_params,
+    format_mode_pill_label,
+    parse_b_special_flags,
+)
 import pandas as pd
 
 
@@ -101,6 +110,61 @@ class TestDisplayCumulativeReceive(unittest.TestCase):
         rows = _build_compact_display_data(recs, self._sample_df(), mode="精簡SKU(限同OM)")
         self.assertEqual([r["累計接收"] for r in rows], [10, 17, 4])
         self.assertEqual([r["收貨前 → 後"] for r in rows], ["29 → 39", "29 → 46", "退回中央倉"])
+
+
+class TestModeQuickGroupsAndBFlags(unittest.TestCase):
+    def test_quick_groups_cover_all_31_modes_exactly_once(self):
+        all_codes = {d.code for d in MODE_DEFS}
+        group_dict = dict(MODE_QUICK_GROUPS)
+
+        # 「常用」分組內每個代號都必須合法
+        for code in group_dict["常用"]:
+            self.assertIn(code, all_codes)
+
+        # 排除「常用」後的 8 組必須恰好覆蓋全部 31 模式且無重複
+        non_fav = [code for name, codes in MODE_QUICK_GROUPS if name != "常用" for code in codes]
+        self.assertEqual(len(non_fav), 31)
+        self.assertEqual(len(set(non_fav)), 31)
+        self.assertEqual(set(non_fav), all_codes)
+
+    def test_b2_b3_flag_roundtrip(self):
+        self.assertEqual(len(B2_FAMILY_CODES), 8)
+        for code in B2_FAMILY_CODES:
+            flags = parse_b_special_flags(code)
+            self.assertIsNotNone(flags)
+            cross_om, protect_t, keep_l_two = flags
+            self.assertEqual(build_b_special_code(cross_om, protect_t, keep_l_two), code)
+
+        for non_b in ("A", "B", "C1", "D2", "NST", "BAL"):
+            self.assertIsNone(parse_b_special_flags(non_b))
+
+    def test_format_mode_pill_label(self):
+        self.assertEqual(format_mode_pill_label("精簡SKU(限同OM)", "精簡SKU"), "限同OM")
+        self.assertEqual(format_mode_pill_label("精簡SKU(跨OM)", "精簡SKU"), "跨OM")
+        self.assertEqual(format_mode_pill_label("精簡SKU(退D001)", "精簡SKU"), "退D001")
+        self.assertEqual(format_mode_pill_label("B2La", "A·B"), "B2La")
+
+    def test_describe_extra_params_and_column_status(self):
+        self.assertIn("配對 最多 2 間", describe_extra_params({"mode_code": "B2", "b_special_receive_site_limit_option": "最多 2 間"}))
+        self.assertIn("補貨門檻 ≤ 0", describe_extra_params({"mode_code": "C1", "c1_threshold": 0, "c1_ceiling": 5}))
+        self.assertIn("限 2 店（優化版）", describe_extra_params({"mode_code": "D2", "d2_site_limit_mode": "2site_optimized"}))
+        self.assertIn("轉出 ≤ 10 店", describe_extra_params({"mode_code": "NST", "f2_allow_hd_transfer": True, "nst_max_source_shops": 10}))
+        self.assertIn("存貨上限 12 件", describe_extra_params({"mode_code": "BAL", "balance_limit": 12}))
+        self.assertIn("剩餘不退 D001", describe_extra_params({"mode_code": "精簡SKU(限同OM)", "sku_return_d001": False}))
+
+        df_basic = pd.DataFrame([{"Article": "1", "Site": "HA01"}])
+        ok_b2, html_b2 = check_mode_column_status("B2", original_columns=["Article", "Site"], df=df_basic)
+        self.assertFalse(ok_b2)
+        self.assertIn("缺少 Type 欄位", html_b2)
+
+        ok_e1, html_e1 = check_mode_column_status("E1", original_columns=["Article", "Site"], df=df_basic)
+        self.assertFalse(ok_e1)
+        self.assertIn("缺少 ALL 欄位", html_e1)
+
+        df_target = pd.DataFrame([{"Article": "1", "Site": "HA01", "Target": 5}])
+        ok_f2, html_f2 = check_mode_column_status("F2", original_columns=["Article", "Site", "Target"], df=df_target)
+        self.assertTrue(ok_f2)
+        self.assertIn("Target 1 筆就緒", html_f2)
 
 
 if __name__ == "__main__":
