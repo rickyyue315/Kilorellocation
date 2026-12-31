@@ -4,7 +4,7 @@
 
 import os
 
-VERSION = "v2.42.0"
+VERSION = "v2.42.1"
 
 # ── 執行環境偵測（Streamlit Community Cloud / 其他雲端容器 / 本機）──────
 
@@ -17,12 +17,11 @@ STREAMLIT_CLOUD_ENV_KEYS = [
     'STREAMLIT_SHARING_MODE',
 ]
 
-# Zeabur 環境變數（服務已結束，僅保留偵測以相容既有部署紀錄）
-ZEABUR_ENV_KEYS = [
-    'ZEABUR',
-    'ZEABUR_PROJECT_ID',
-    'ZEABUR_SERVICE_ID',
-    'ZEABUR_DEPLOYMENT_ID',
+# Render 環境變數（512MB RAM 免費方案自動套用更保守的資源上限）
+RENDER_ENV_KEYS = [
+    'RENDER',
+    'RENDER_SERVICE_ID',
+    'RENDER_INSTANCE_ID',
 ]
 
 
@@ -72,8 +71,8 @@ def _is_streamlit_cloud_runtime() -> bool:
     return os.path.isdir(STREAMLIT_CLOUD_MOUNT_PATH)
 
 
-def _is_zeabur_runtime() -> bool:
-    return any(os.getenv(key) for key in ZEABUR_ENV_KEYS)
+def _is_render_runtime() -> bool:
+    return any(os.getenv(key) for key in RENDER_ENV_KEYS)
 
 
 def _is_cloud_runtime() -> bool:
@@ -81,27 +80,28 @@ def _is_cloud_runtime() -> bool:
     override = str(os.getenv('KILO_RUNTIME', '')).strip().lower()
     if override in ('cloud', 'local'):
         return override == 'cloud'
-    return _is_streamlit_cloud_runtime() or _is_zeabur_runtime()
+    return _is_streamlit_cloud_runtime() or _is_render_runtime()
 
 
 IS_CLOUD_RUNTIME = _is_cloud_runtime()
+IS_RENDER_RUNTIME = _is_render_runtime() and str(os.getenv('KILO_RUNTIME', '')).strip().lower() != 'local'
 
-# ── 雲端資源防護（Streamlit Community Cloud 免費方案約 1GB RAM、共享 CPU）──
+# ── 雲端資源防護（Streamlit Cloud 約 1GB RAM；Render 免費方案約 512MB RAM）──
 # 實測（純 Python、未含 Streamlit server 開銷）：2 萬行 ≈ 172MB 峰值、20 萬行 ≈ 748MB 峰值。
-# 因此雲端採用較保守的上傳上限與行數守衛；本機開發不受影響。
+# 因此雲端採用較保守的上傳上限與行數守衛；Render 自動套用更緊的 512MB 檔位；本機與 Railway 不受影響。
 #   0 = 停用該項限制（本機 FILE_SIZE_LIMIT_BYTES 固定 50MB、無行數上限）
-CLOUD_MAX_UPLOAD_MB = _get_env_int('KILO_CLOUD_MAX_UPLOAD_MB', 8)
-CLOUD_MAX_ROWS = _get_env_int('KILO_CLOUD_MAX_ROWS', 120000)
+CLOUD_MAX_UPLOAD_MB = _get_env_int('KILO_CLOUD_MAX_UPLOAD_MB', 5 if IS_RENDER_RUNTIME else 8)
+CLOUD_MAX_ROWS = _get_env_int('KILO_CLOUD_MAX_ROWS', 60000 if IS_RENDER_RUNTIME else 120000)
 
-# 雲端結果表預覽上限（0 = 不限制）；舊變數名 KILO_ZEABUR_RESULT_PREVIEW_LIMIT 仍相容
+# 雲端結果表預覽上限（0 = 不限制）
 CLOUD_RESULT_PREVIEW_LIMIT = _get_env_int(
     'KILO_CLOUD_RESULT_PREVIEW_LIMIT',
-    _get_env_int('KILO_ZEABUR_RESULT_PREVIEW_LIMIT', 1000),
+    500 if IS_RENDER_RUNTIME else 1000,
 )
 
-# 向後相容別名（Zeabur 時期命名）
-IS_ZEABUR_RUNTIME = IS_CLOUD_RUNTIME
-ZEABUR_RESULT_PREVIEW_LIMIT = CLOUD_RESULT_PREVIEW_LIMIT
+# 快取上限與存活時間（秒）
+CACHE_MAX_ENTRIES = 1 if IS_RENDER_RUNTIME else 2
+CACHE_TTL_SECONDS = 900 if IS_RENDER_RUNTIME else 1800
 
 # ── Magic Numbers (business_logic.py) ──────────────────────────────
 

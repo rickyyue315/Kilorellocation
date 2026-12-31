@@ -2,20 +2,39 @@
 Mojibake 修復模組 — 修復 Streamlit 文字渲染中的亂碼問題
 """
 
+from config import get_setting
+
 try:
     from streamlit.delta_generator import DeltaGenerator
 except Exception:
     DeltaGenerator = None
 
-try:
-    import ftfy
-except Exception:
-    ftfy = None
+_ftfy_module = None
+_ftfy_checked = False
+
+
+def _is_mojibake_enabled() -> bool:
+    return str(get_setting("KILO_FIX_MOJIBAKE", "0")) == "1"
+
+
+def _get_ftfy():
+    global _ftfy_module, _ftfy_checked
+    if not _ftfy_checked:
+        _ftfy_checked = True
+        try:
+            import ftfy
+            _ftfy_module = ftfy
+        except Exception:
+            _ftfy_module = None
+    return _ftfy_module
 
 
 def fix_mojibake_text(value):
     if not isinstance(value, str) or not value:
         return value
+    if not _is_mojibake_enabled():
+        return value
+    ftfy = _get_ftfy()
     if ftfy is None:
         return value
     try:
@@ -35,6 +54,7 @@ def fix_mojibake_value(value):
 
 
 def patch_streamlit_text_rendering():
+    ftfy = _get_ftfy()
     if DeltaGenerator is None or ftfy is None:
         return
 

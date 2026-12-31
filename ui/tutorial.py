@@ -8,8 +8,10 @@ import pandas as pd
 import streamlit as st
 import streamlit.components.v1 as components
 
+from config import CACHE_TTL_SECONDS
 from models.mode_registry import get_mode_def_by_code, get_ui_options
 from ui.mode_docs import MODE_DOCS
+from ui.mode_selector import segmented_single
 from ui.mode_guide import (
     FAMILY_DECISION_GUIDES,
     GOALS,
@@ -40,7 +42,7 @@ _RISK_BADGE_STYLE = {
 }
 
 
-@st.cache_data(show_spinner=False, max_entries=2)
+@st.cache_data(show_spinner=False, max_entries=1, ttl=CACHE_TTL_SECONDS)
 def _load_audit_html(path: str, mtime: float) -> str:
     """讀取完整邏輯審查 HTML；mtime 用作 cache key，重建文件後即自動更新。"""
     return Path(path).read_text(encoding="utf-8")
@@ -534,17 +536,22 @@ def _render_audit_page() -> None:
 
 
 def render_tutorial_page():
-    sub_guide, sub_audit = st.tabs([
-        "🧭 互動選模式導覽",
-        "🔬 完整 31 模式邏輯審查（詳解／下載）",
-    ])
+    active_sub = segmented_single(
+        "導覽分頁",
+        [
+            "🧭 互動選模式導覽",
+            "🔬 完整 31 模式邏輯審查（詳解／下載）",
+        ],
+        key="tutorial_active_tab",
+        default="🧭 互動選模式導覽",
+        label_visibility="collapsed",
+    )
 
-    with sub_guide:
+    if active_sub == "🧭 互動選模式導覽":
         _render_interactive_advisor()
         st.markdown("---")
         _render_cross_mode_essentials()
         st.markdown("---")
         _render_quick_reference()
-
-    with sub_audit:
+    else:
         _render_audit_page()

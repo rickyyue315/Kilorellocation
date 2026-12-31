@@ -46,7 +46,7 @@ def compute_transfer_statistics(recommendations: List[Dict[str, Any]]) -> Dict[s
         article_stats[article]['oms'].add(rec['Transfer OM'])
         article_stats[article]['oms'].add(rec['Receive OM'])
     for article in article_stats:
-        article_stats[article]['om_count'] = len(article_stats[article]['oms'])
+        article_stats[article]['om_count'] = len(article_stats[article].pop('oms'))
 
     om_stats = {}
     for rec in recommendations:
@@ -66,7 +66,7 @@ def compute_transfer_statistics(recommendations: List[Dict[str, Any]]) -> Dict[s
             om_stats[receive_om]['count'] += 1
         om_stats[receive_om]['articles'].add(rec['Article'])
     for om in om_stats:
-        om_stats[om]['article_count'] = len(om_stats[om]['articles'])
+        om_stats[om]['article_count'] = len(om_stats[om].pop('articles'))
 
     source_type_stats = {}
     for rec in recommendations:

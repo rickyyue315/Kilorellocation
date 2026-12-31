@@ -282,12 +282,18 @@ class TestCloudDeploymentCompatibility:
 
     def test_cloud_config_import(self):
         """測試雲端配置可以導入"""
-        from config import IS_CLOUD_RUNTIME, CLOUD_RESULT_PREVIEW_LIMIT, IS_ZEABUR_RUNTIME, ZEABUR_RESULT_PREVIEW_LIMIT
+        from config import (
+            IS_CLOUD_RUNTIME,
+            IS_RENDER_RUNTIME,
+            CLOUD_RESULT_PREVIEW_LIMIT,
+            CACHE_MAX_ENTRIES,
+            CACHE_TTL_SECONDS,
+        )
         assert isinstance(IS_CLOUD_RUNTIME, bool)
+        assert isinstance(IS_RENDER_RUNTIME, bool)
         assert isinstance(CLOUD_RESULT_PREVIEW_LIMIT, int)
-        # 向後相容別名
-        assert IS_ZEABUR_RUNTIME == IS_CLOUD_RUNTIME
-        assert ZEABUR_RESULT_PREVIEW_LIMIT == CLOUD_RESULT_PREVIEW_LIMIT
+        assert isinstance(CACHE_MAX_ENTRIES, int)
+        assert isinstance(CACHE_TTL_SECONDS, int)
 
     def test_get_setting_env_and_default(self, monkeypatch):
         """get_setting 優先讀環境變數，未設定時回傳預設值"""

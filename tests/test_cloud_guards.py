@@ -87,3 +87,87 @@ class TestResultPreviewLimit:
         if display.IS_CLOUD_RUNTIME:
             pytest.skip("此測試預期在本機（非雲端）環境執行")
         assert len(display._maybe_limit_rows(df, "測試表", "k")) == 10
+
+
+class TestPlatformDetectionAndLazyFtfy:
+    """驗證 Render / Streamlit Cloud / Railway / Zeabur 偵測與 ftfy 延遲載入。"""
+
+    @staticmethod
+    def _clear_cloud_env(monkeypatch):
+        for key in (
+            "KILO_RUNTIME", "KILO_CLOUD_MAX_UPLOAD_MB", "KILO_CLOUD_MAX_ROWS",
+            "KILO_CLOUD_RESULT_PREVIEW_LIMIT",
+            "IS_STREAMLIT_CLOUD", "STREAMLIT_CLOUD", "STREAMLIT_SHARING_MODE",
+            "RENDER", "RENDER_SERVICE_ID", "RENDER_INSTANCE_ID",
+            "ZEABUR", "ZEABUR_PROJECT_ID", "ZEABUR_SERVICE_ID", "ZEABUR_DEPLOYMENT_ID",
+        ):
+            monkeypatch.delenv(key, raising=False)
+
+    def test_render_env_applies_512mb_tier(self, monkeypatch):
+        import importlib
+        self._clear_cloud_env(monkeypatch)
+        monkeypatch.setenv("RENDER", "true")
+        try:
+            reloaded = importlib.reload(config)
+            assert reloaded.IS_CLOUD_RUNTIME is True
+            assert reloaded.IS_RENDER_RUNTIME is True
+            assert reloaded.CLOUD_MAX_UPLOAD_MB == 5
+            assert reloaded.CLOUD_MAX_ROWS == 60000
+            assert reloaded.CLOUD_RESULT_PREVIEW_LIMIT == 500
+        finally:
+            self._clear_cloud_env(monkeypatch)
+            importlib.reload(config)
+
+    def test_streamlit_cloud_keeps_1gb_tier(self, monkeypatch):
+        import importlib
+        self._clear_cloud_env(monkeypatch)
+        monkeypatch.setenv("STREAMLIT_CLOUD", "true")
+        try:
+            reloaded = importlib.reload(config)
+            assert reloaded.IS_CLOUD_RUNTIME is True
+            assert reloaded.IS_RENDER_RUNTIME is False
+            assert reloaded.CLOUD_MAX_UPLOAD_MB == 8
+            assert reloaded.CLOUD_MAX_ROWS == 120000
+            assert reloaded.CLOUD_RESULT_PREVIEW_LIMIT == 1000
+        finally:
+            self._clear_cloud_env(monkeypatch)
+            importlib.reload(config)
+
+    def test_zeabur_removed_and_railway_unrestricted(self, monkeypatch):
+        import importlib
+        self._clear_cloud_env(monkeypatch)
+        monkeypatch.setenv("ZEABUR", "1")
+        try:
+            reloaded = importlib.reload(config)
+            assert reloaded.IS_CLOUD_RUNTIME is False
+            assert reloaded.IS_RENDER_RUNTIME is False
+            assert reloaded.MAX_UPLOAD_MB == 50
+            assert reloaded.MAX_ROWS == 0
+        finally:
+            self._clear_cloud_env(monkeypatch)
+            importlib.reload(config)
+
+    def test_kilo_runtime_local_overrides_render(self, monkeypatch):
+        import importlib
+        self._clear_cloud_env(monkeypatch)
+        monkeypatch.setenv("RENDER", "true")
+        monkeypatch.setenv("KILO_RUNTIME", "local")
+        try:
+            reloaded = importlib.reload(config)
+            assert reloaded.IS_CLOUD_RUNTIME is False
+            assert reloaded.IS_RENDER_RUNTIME is False
+            assert reloaded.MAX_UPLOAD_MB == 50
+            assert reloaded.MAX_ROWS == 0
+        finally:
+            self._clear_cloud_env(monkeypatch)
+            importlib.reload(config)
+
+    def test_ftfy_not_imported_by_default(self, monkeypatch):
+        import importlib
+        import sys
+        monkeypatch.delenv("KILO_FIX_MOJIBAKE", raising=False)
+        sys.modules.pop("ftfy", None)
+        import ui.mojibake as mojibake
+        importlib.reload(mojibake)
+        assert mojibake.fix_mojibake_text("測試文字") == "測試文字"
+        assert "ftfy" not in sys.modules

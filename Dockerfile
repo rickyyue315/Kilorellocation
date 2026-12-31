@@ -5,11 +5,12 @@
 # 若要用其他版本可自行調整（Streamlit Community Cloud 不使用此檔）。
 FROM python:3.13-slim
 
-# 效能與穩定性：停用位元組碼快取（容器內不需要）、管線輸出即時 flush
+# 效能與穩定性：停用位元組碼快取（容器內不需要）、管線輸出即時 flush、限制 glibc arena 數減少 RAM 碎片
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
-    PIP_DISABLE_PIP_VERSION_CHECK=1
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    MALLOC_ARENA_MAX=2
 
 WORKDIR /app
 
@@ -27,4 +28,4 @@ ENV STREAMLIT_SERVER_PORT=8501
 EXPOSE 8501
 
 # 明確啟動命令：監聽 0.0.0.0、headless、停用檔案監看（生產環境）
-CMD ["sh", "-c", "streamlit run app.py --server.port=${PORT:-8501} --server.address=0.0.0.0 --server.headless=true --browser.gatherUsageStats=false"]
+CMD ["sh", "-c", "exec streamlit run app.py --server.port=${PORT:-8501} --server.address=0.0.0.0 --server.headless=true --server.fileWatcherType=none --browser.gatherUsageStats=false"]

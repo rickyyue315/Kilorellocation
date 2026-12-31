@@ -416,8 +416,10 @@ class TestServicesAndUIFixes:
         out = apply_turnday_floor(df, date(2026, 3, 14), 14)  # coverage_days = 28 + 14 = 42
         assert int(out["Safety Stock"].iloc[0]) == 29
 
-    def test_mojibake_preserves_fullwidth_punctuation(self):
+    def test_mojibake_preserves_fullwidth_punctuation(self, monkeypatch):
         s = "Turnday（日均銷量×日數）"
+        assert fix_mojibake_text(s) == s
+        monkeypatch.setenv("KILO_FIX_MOJIBAKE", "1")
         assert fix_mojibake_text(s) == s
 
     def test_display_top10_bar_chart_axes_not_double_swapped(self):
@@ -434,4 +436,4 @@ class TestServicesAndUIFixes:
         assert found is True
 
     def test_config_version_is_bumped(self):
-        assert config.VERSION == "v2.42.0"
+        assert config.VERSION == "v2.42.1"

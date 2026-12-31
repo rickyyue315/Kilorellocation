@@ -372,3 +372,20 @@ class TestReceiveSiteTotalsAndSummary:
         src_row = df_gap[df_gap["角色"] == "來源"].iloc[0]
         assert dest_row["轉後店內庫存"] == 34
         assert src_row["轉後店內庫存"] == 5
+
+    def test_summary_dashboard_site_counts_and_floor_body_constant_memory(self, generator):
+        """constant_memory 模式下統計摘要的 D3:E4 出貨/接收店數與 B7 保底主體應正確寫入。"""
+        recs = [_make_recommendation()]
+        stats = _make_statistics()
+        stats["unique_transfer_sites"] = 2
+        stats["unique_receive_sites"] = 3
+        result = generator.generate_excel_file(
+            recs, stats, floor_body_label="Turnday 14日"
+        )
+        df_sum = pd.read_excel(io.BytesIO(result), sheet_name="統計摘要 (Summary Dashboard)", header=None)
+        assert df_sum.iloc[2, 3] == "涉及出貨店舖數"
+        assert df_sum.iloc[2, 4] == 2
+        assert df_sum.iloc[3, 3] == "涉及接收店舖數"
+        assert df_sum.iloc[3, 4] == 3
+        assert df_sum.iloc[6, 0] == "保底主體"
+        assert df_sum.iloc[6, 1] == "Turnday 14日"

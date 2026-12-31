@@ -18,10 +18,20 @@ def run_quality_checks(
     errors: List[str] = []
     passed = True
 
-    df_norm = df.copy()
-    if 'Site' in df_norm.columns:
-        df_norm['Site'] = df_norm['Site'].fillna('').astype(str).str.strip().str.upper()
-    df_indexed = df_norm.drop_duplicates(subset=['Article', 'Site'], keep='first').set_index(['Article', 'Site'])
+    # 建立輕量 (Article, Site) 查詢字典（保留首筆 keep='first'，避免複製整張 DataFrame）
+    stock_lookup: Dict[Tuple[Any, str], Any] = {}
+    rp_lookup: Dict[Tuple[Any, str], Any] = {}
+    if 'Article' in df.columns and 'Site' in df.columns:
+        sites_upper = df['Site'].fillna('').astype(str).str.strip().str.upper()
+        has_stock = 'SaSa Net Stock' in df.columns
+        has_rp = 'RP Type' in df.columns
+        stocks = df['SaSa Net Stock'].tolist() if has_stock else []
+        rps = df['RP Type'].tolist() if has_rp else []
+        for idx, key in enumerate(zip(df['Article'].tolist(), sites_upper.tolist())):
+            if has_stock and key not in stock_lookup:
+                stock_lookup[key] = stocks[idx]
+            if has_rp and key not in rp_lookup:
+                rp_lookup[key] = rps[idx]
 
     # 檢查1：轉出與接收的Article必須完全一致
     for rec in recommendations:
@@ -43,8 +53,8 @@ def run_quality_checks(
 
     for (article, transfer_site), total_qty in cumulative_transfers_by_source.items():
         key = (article, transfer_site)
-        if key in df_indexed.index:
-            original_stock = df_indexed.at[key, 'SaSa Net Stock']
+        if key in stock_lookup:
+            original_stock = stock_lookup[key]
             if total_qty > original_stock:
                 errors.append(f"累計轉移數量({total_qty})超過原始庫存({original_stock}) - Article: {article}, Site: {transfer_site}")
                 passed = False
@@ -86,8 +96,8 @@ def run_quality_checks(
             receive_site = str(rec['Receive Site']).strip().upper()
             article = rec['Article']
             key = (article, receive_site)
-            if key in df_indexed.index:
-                rp_type = df_indexed.at[key, 'RP Type']
+            if key in rp_lookup:
+                rp_type = rp_lookup[key]
                 if rp_type == 'ND':
                     errors.append(f"ND店鋪不能作為接收店鋪 - Site: {receive_site}, Article: {article}")
                     passed = False

@@ -718,6 +718,9 @@ def render_results_by_priority(
         return
 
     # 預先計算全量資料表（確保出貨前→後的累計扣減以全量計算為準，不受篩選影響）
+    # 切換精簡／完整檢視時釋放另一份快取，避免同時佔用雙份完整 DataFrame 記憶體
+    other_cache_key = f"_display_all_{'full' if is_compact else 'compact'}_{current_run_key}"
+    st.session_state.pop(other_cache_key, None)
     full_cache_key = f"_display_all_{'compact' if is_compact else 'full'}_{current_run_key}"
     if full_cache_key not in st.session_state:
         stock_lookup = _build_stock_lookup(df)
@@ -749,7 +752,7 @@ def render_results_by_priority(
     )
 
 
-def render_statistics(statistics: dict, inside_expander: bool = True):
+def render_statistics(statistics: dict, inside_expander: bool = True, current_run_key: str = ""):
     """渲染按商品、按 OM 及按類型分佈的詳細統計表。"""
     _stats_int_config = {
         col: st.column_config.NumberColumn(format="%d")
@@ -777,6 +780,11 @@ def render_statistics(statistics: dict, inside_expander: bool = True):
                     }
                     for article, stats in article_stats.items()
                 ])
+                article_df = _maybe_limit_rows(
+                    article_df,
+                    "按商品彙總統計表",
+                    f"stats_article_{current_run_key}",
+                )
                 st.dataframe(article_df, width="stretch", hide_index=True, height=340, column_config=_stats_int_config)
 
             st.markdown("**📤 轉出類型分佈**")
@@ -841,6 +849,11 @@ def render_statistics(statistics: dict, inside_expander: bool = True):
                 }
                 for e in receive_site_stats
             ])
+            recv_df = _maybe_limit_rows(
+                recv_df,
+                "按接收店舖彙總統計表",
+                f"stats_recv_{current_run_key}",
+            )
             st.dataframe(
                 recv_df,
                 width="stretch",
@@ -1027,9 +1040,15 @@ def render_results_workspace(
         n_raw_rows = int(processing_stats.get("processed_stats", {}).get("total_rows", len(df_raw)))
         tab_labels.append(f"📄 原始資料（{n_raw_rows:,} 行）")
 
-    tabs = st.tabs(tab_labels)
+    active_tab = segmented_single(
+        "結果檢視分頁",
+        tab_labels,
+        key=f"results_active_tab_{current_run_key}",
+        default=tab_labels[0],
+        label_visibility="collapsed",
+    )
 
-    with tabs[0]:
+    if active_tab == tab_labels[0]:
         render_results_by_priority(
             recommendations,
             df,
@@ -1037,19 +1056,14 @@ def render_results_workspace(
             mode=mode,
             show_section_header=False,
         )
-
-    with tabs[1]:
+    elif active_tab == tab_labels[1]:
         render_charts(statistics, inside_expander=False)
-
-    with tabs[2]:
+    elif active_tab == tab_labels[2]:
         render_gap_report(gap_report, current_run_key=current_run_key, inside_expander=False)
-
-    with tabs[3]:
-        render_statistics(statistics, inside_expander=False)
-
-    if has_raw_tab:
-        with tabs[4]:
-            render_data_preview(df_raw, processing_stats)
+    elif active_tab == tab_labels[3]:
+        render_statistics(statistics, inside_expander=False, current_run_key=current_run_key)
+    elif has_raw_tab and active_tab == tab_labels[4]:
+        render_data_preview(df_raw, processing_stats)
 
 
 def render_download_button(excel_data: bytes, excel_filename: str, current_run_key: str, key_prefix: str = "download_excel"):

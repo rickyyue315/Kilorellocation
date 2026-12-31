@@ -1,9 +1,10 @@
 """
-庫存調貨建議系統 v2.42.0 - Streamlit 應用程式
+庫存調貨建議系統 v2.42.1 - Streamlit 應用程式
 支援三十一模式系統：A(保守轉貨)/A1(保守轉貨-轉出店舖不餘存貨1件)/B(加強轉貨)/B2(附加B特別模式)/B2a(附加B2a特別模式)/B2L(附加B2L特別模式)/B2La(附加B2La特別模式)/B3(附加B跨OM特別模式)/B3a(附加B3a跨OM特別模式)/B3L(附加B3L跨OM特別模式)/B3La(附加B3La跨OM特別模式)/C(重點補0)/C1(重點補0-只補0/1(或自選數量))/C2(附加C跨OM重點補0)/D(清貨轉貨)/D2(清貨轉貨ND限定)/E1(強制轉出)/E1b(強制轉出優先類型接收)/E2(強制轉出跨OM)/F(目標優化)/F2(F指定模式)/F3(目標性補0)/NST(New Shop Target調貨)/BAL(平衡庫存-不看銷量)/ND1(ND同OM轉貨)/ND2(ND混合OM轉貨)/ND3(ND限同OM轉貨補0)/ND4(ND限同OM轉貨補0及有銷售記錄)/精簡SKU(限同OM)/精簡SKU(跨OM)/精簡SKU(退D001)
 採用「左控右看」一站式工作台：左側常駐模式快選與細節調整，右側即時預覽、檢視結果與匯出報表。
 """
 
+import hashlib
 import html
 import io
 import logging
@@ -17,6 +18,7 @@ from data_processor import DataProcessor
 from excel_generator import ExcelGenerator
 from models.mode import MODE_NAME_MAP
 from models.mode_registry import get_mode_def_by_code
+from services.memory import release_memory
 from services.target_utils import find_f_mode_nd_target_conflicts
 from services.turnday import apply_turnday_floor, compute_coverage_days
 from ui.display import (
@@ -32,6 +34,7 @@ from ui.mode_selector import (
     describe_extra_params,
     render_active_mode_card,
     resolve_pending_mode_switch,
+    segmented_single,
 )
 from ui.mojibake import fix_mojibake_text, patch_streamlit_text_rendering
 from ui.sidebar import render_sidebar_controls
@@ -60,24 +63,36 @@ def _clear_results_state() -> None:
         "recommendations", "statistics", "gap_report",
         "quality_passed", "quality_errors",
         "excel_data", "excel_filename", "excel_run_key", "active_mode_name",
-        "_last_config_snapshot", "_run_key",
+        "_last_config_snapshot", "_run_key", "_turnday_df_cache",
     ]:
         st.session_state.pop(k, None)
     for k in [k for k in list(st.session_state.keys()) if k.startswith("_display_")]:
         st.session_state.pop(k, None)
+    release_memory()
 
 
 def _clear_uploaded_file_state() -> None:
     """清除已儲存的上載檔案及相關結果。"""
-    st.session_state.pop("_active_file", None)
+    for k in ("_active_file", "_preprocessed_key", "_preprocessed_df", "_preprocessed_stats"):
+        st.session_state.pop(k, None)
     _clear_results_state()
 
 
-@st.cache_data(show_spinner=False, max_entries=2)
-def _cached_preprocess(file_bytes: bytes) -> tuple:
-    processor = DataProcessor()
-    df, stats = processor.preprocess_data(io.BytesIO(file_bytes))
-    return df, stats
+def _get_effective_df(df_raw, floor_body: str, turnday_days, mtd_as_of_date):
+    """取得套用留貨底線後的 DataFrame；Safety 模式直接共用原表，Turnday 結果快取重用。"""
+    if floor_body == FLOOR_BODY_TURNDAY and turnday_days and mtd_as_of_date:
+        cache_key = (
+            st.session_state.get("_preprocessed_key", ""),
+            int(turnday_days),
+            mtd_as_of_date.isoformat(),
+        )
+        cached = st.session_state.get("_turnday_df_cache")
+        if isinstance(cached, tuple) and len(cached) == 2 and cached[0] == cache_key:
+            return cached[1]
+        df_td = apply_turnday_floor(df_raw, mtd_as_of_date, int(turnday_days))
+        st.session_state["_turnday_df_cache"] = (cache_key, df_td)
+        return df_td
+    return df_raw
 
 
 class _MemoryUploadedFile(io.BytesIO):
@@ -96,11 +111,8 @@ def _execute_transfer_analysis(df_raw, config: Dict) -> None:
     turnday_days = config["turnday_days"]
     mtd_as_of_date = config["mtd_as_of_date"]
 
-    df_calc = df_raw.copy()
-    if floor_body == FLOOR_BODY_TURNDAY and turnday_days and mtd_as_of_date:
-        df_calc = apply_turnday_floor(df_calc, mtd_as_of_date, int(turnday_days))
-
     _clear_results_state()
+    df_calc = _get_effective_df(df_raw, floor_body, turnday_days, mtd_as_of_date)
     with st.status("正在分析數據並計算調貨建議...", expanded=True) as status:
         st.write("執行調貨演算法...")
         mode_name = MODE_NAME_MAP.get(mode_code, "目標優化")
@@ -137,6 +149,7 @@ def _execute_transfer_analysis(df_raw, config: Dict) -> None:
             if k not in ("run_clicked", "replace_file_clicked", "open_advisor_clicked")
         }
         status.update(label="✅ 分析完成，結果已更新！", state="complete", expanded=False)
+    release_memory()
     st.rerun()
 
 
@@ -209,24 +222,52 @@ preprocess_exception: Optional[Exception] = None
 
 if active_file is not None:
     try:
-        with st.spinner("正在讀取及預處理數據..."):
-            df_raw, processing_stats = _cached_preprocess(active_file["bytes"])
-        proc_stats = processing_stats.get("processed_stats", {})
-        original_columns = processing_stats.get("original_stats", {}).get("columns", [])
-        source_format = proc_stats.get("source_format", "standard")
-        file_meta = {
-            "name": active_file["name"],
-            "size": active_file["size"],
-            "n_rows": proc_stats.get("total_rows", len(df_raw)),
-            "n_skus": proc_stats.get("unique_articles", df_raw["Article"].nunique() if "Article" in df_raw.columns else 0),
-            "n_sites": proc_stats.get("unique_sites", df_raw["Site"].nunique() if "Site" in df_raw.columns else 0),
-            "source_format": source_format,
-            "fmt_short": "I14 格式" if source_format == "I14" else "標準格式",
-            "footer_rows_removed": proc_stats.get("footer_rows_removed", 0),
-        }
+        file_bytes = active_file.get("bytes")
+        if file_bytes is not None:
+            file_key = f"{active_file.get('name', '')}:{len(file_bytes)}:{hashlib.sha256(file_bytes).hexdigest()}"
+            if (
+                st.session_state.get("_preprocessed_key") == file_key
+                and "_preprocessed_df" in st.session_state
+            ):
+                df_raw = st.session_state["_preprocessed_df"]
+                processing_stats = st.session_state["_preprocessed_stats"]
+            else:
+                with st.spinner("正在讀取及預處理數據..."):
+                    df_raw, processing_stats = DataProcessor().preprocess_data(io.BytesIO(file_bytes))
+                st.session_state["_preprocessed_key"] = file_key
+                st.session_state["_preprocessed_df"] = df_raw
+                st.session_state["_preprocessed_stats"] = processing_stats
+                st.session_state.pop("_turnday_df_cache", None)
+            # 預處理完成後立即釋放原始 Excel bytes，避免長駐 session_state 佔用記憶體
+            active_file.pop("bytes", None)
+            release_memory()
+        elif "_preprocessed_df" in st.session_state:
+            df_raw = st.session_state["_preprocessed_df"]
+            processing_stats = st.session_state["_preprocessed_stats"]
+        else:
+            active_file = None
+
+        if active_file is not None and df_raw is not None:
+            proc_stats = processing_stats.get("processed_stats", {})
+            original_columns = processing_stats.get("original_stats", {}).get("columns", [])
+            source_format = proc_stats.get("source_format", "standard")
+            file_meta = {
+                "name": active_file["name"],
+                "size": active_file["size"],
+                "n_rows": proc_stats.get("total_rows", len(df_raw)),
+                "n_skus": proc_stats.get("unique_articles", df_raw["Article"].nunique() if "Article" in df_raw.columns else 0),
+                "n_sites": proc_stats.get("unique_sites", df_raw["Site"].nunique() if "Site" in df_raw.columns else 0),
+                "source_format": source_format,
+                "fmt_short": "I14 格式" if source_format == "I14" else "標準格式",
+                "footer_rows_removed": proc_stats.get("footer_rows_removed", 0),
+            }
     except ValueError as e:
+        if active_file is not None:
+            active_file.pop("bytes", None)
         preprocess_error = str(e)
     except Exception as e:
+        if active_file is not None:
+            active_file.pop("bytes", None)
         preprocess_error = f"處理檔案時發生錯誤：{e}"
         preprocess_exception = e
 
@@ -260,12 +301,17 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-tab_system, tab_tutorial = st.tabs(["🏠 調貨工作台", "🧭 模式導覽與完整說明"])
+active_page = segmented_single(
+    "頁面切換",
+    ["🏠 調貨工作台", "🧭 模式導覽與完整說明"],
+    key="main_active_page",
+    default="🏠 調貨工作台",
+    label_visibility="collapsed",
+)
 
-with tab_tutorial:
+if active_page == "🧭 模式導覽與完整說明":
     render_tutorial_page()
-
-with tab_system:
+else:
     mode_code = sidebar_config["mode_code"]
     main_run_clicked = False
     sync_run_clicked = False
@@ -494,9 +540,7 @@ with tab_system:
                         width="stretch",
                         help="產生完整 Excel 報表，完成後即可直接下載。",
                     ):
-                        df_for_export = df_raw.copy()
-                        if res_floor_body == FLOOR_BODY_TURNDAY and res_turnday_days and res_mtd_date:
-                            df_for_export = apply_turnday_floor(df_for_export, res_mtd_date, int(res_turnday_days))
+                        df_for_export = _get_effective_df(df_raw, res_floor_body, res_turnday_days, res_mtd_date)
                         with st.spinner("正在生成 Excel 報表..."):
                             excel_generator = ExcelGenerator()
                             st.session_state["excel_data"] = excel_generator.generate_excel_file(
@@ -509,6 +553,7 @@ with tab_system:
                             )
                             st.session_state["excel_filename"] = excel_generator.output_filename
                             st.session_state["excel_run_key"] = current_run_key
+                        release_memory()
                         st.rerun()
                 else:
                     render_download_button(
@@ -529,9 +574,7 @@ with tab_system:
         gap_report = st.session_state.get("gap_report", {})
 
         if recommendations:
-            df_for_view = df_raw.copy()
-            if res_floor_body == FLOOR_BODY_TURNDAY and res_turnday_days and res_mtd_date:
-                df_for_view = apply_turnday_floor(df_for_view, res_mtd_date, int(res_turnday_days))
+            df_for_view = _get_effective_df(df_raw, res_floor_body, res_turnday_days, res_mtd_date)
 
             render_kpi_cards(statistics, recommendations=recommendations, gap_report=gap_report)
             render_results_workspace(

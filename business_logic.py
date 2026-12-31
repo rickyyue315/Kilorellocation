@@ -562,14 +562,16 @@ class TransferLogic:
         all_recommendations = []
         self._pre_match_snapshots = []
 
-        # 預先建立全局 (Article, Site) → Safety Stock 索引，避免迴圈內重複建立（效能優化）
-        _index_cols = [c for c in ['Safety Stock'] if c in df.columns]
-        if _index_cols:
-            temp = df.copy()
-            temp['_site_key'] = temp['Site'].astype(str).str.strip().str.upper()
-            article_site_index = temp.set_index(['Article', '_site_key'])[_index_cols]
+        # 預先建立全局 (Article, Site) → Safety Stock 輕量字典，避免複製整表與重複建索引
+        if 'Safety Stock' in df.columns:
+            safety_stock_lookup = dict(
+                zip(
+                    zip(df['Article'], df['Site'].astype(str).str.strip().str.upper()),
+                    df['Safety Stock'],
+                )
+            )
         else:
-            article_site_index = pd.DataFrame(index=pd.MultiIndex.from_tuples([]))
+            safety_stock_lookup = {}
         
         # F2模式：預先計算全域有Target>0的店舖集合，避免Target店舖任何Article成為轉出源
         target_stores = set()
@@ -669,18 +671,18 @@ class TransferLogic:
                 rec['Product Hierarchy'] = product_brand
                 rec['Brand'] = product_brand
 
-            # 更新安全庫存資訊（使用迴圈外預建索引，O(1) 查詢）
-            if recommendations and not article_site_index.empty:
+            # 更新安全庫存資訊（使用迴圈外預建字典，O(1) 查詢）
+            if recommendations and safety_stock_lookup:
                 for rec in recommendations:
                     transfer_key = (rec['Article'], str(rec['Transfer Site']).strip().upper())
-                    if transfer_key in article_site_index.index:
-                        if 'Safety Stock' in article_site_index.columns:
-                            rec['Safety Stock'] = article_site_index.at[transfer_key, 'Safety Stock']
+                    src_ss = safety_stock_lookup.get(transfer_key)
+                    if src_ss is not None:
+                        rec['Safety Stock'] = int(src_ss)
                     # 查找接收店舖的 Safety Stock
                     receive_key = (rec['Article'], str(rec['Receive Site']).strip().upper())
-                    if receive_key in article_site_index.index:
-                        if 'Safety Stock' in article_site_index.columns:
-                            rec['Receive Safety Stock'] = article_site_index.at[receive_key, 'Safety Stock']
+                    dst_ss = safety_stock_lookup.get(receive_key)
+                    if dst_ss is not None:
+                        rec['Receive Safety Stock'] = int(dst_ss)
             
             all_recommendations.extend(recommendations)
         

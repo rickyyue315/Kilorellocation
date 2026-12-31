@@ -1,5 +1,25 @@
 # 版本更新記錄
 
+## v2.42.1 (2026-12-31)
+
+### 記憶體與雲端資源優化（Render 512MB 自動防護 · 零影響 Streamlit Cloud／Railway）
+
+所有 31 個調貨模式演算法、品質檢查與匯出報表結果維持完全不變，專注降低 RAM 峰值與重繪開銷：
+
+- **平台偵測與清除 Zeabur (`config.py`, `Dockerfile`, `Procfile`)**：
+  - 移除已結業的 Zeabur 環境變數與相容別名。
+  - 新增 Render 環境偵測（`RENDER` / `RENDER_SERVICE_ID` / `RENDER_INSTANCE_ID`），自動套用 512MB 檔位預設值（單檔 5MB / 60,000 行 / 預覽 500 列 / 快取 TTL 900s）；Streamlit Cloud 維持既有 8MB / 120,000 行 / 1,000 列不變；Railway 與本機維持不受限。
+  - `Dockerfile` 加入 `MALLOC_ARENA_MAX=2` 抑制 glibc 記憶體碎片；`Dockerfile` 與 `Procfile` 補上 `--server.fileWatcherType=none`。
+- **DataFrame 瘦身與消除整表複製 (`data_processor.py`, `business_logic.py`, `services/quality_checks.py`, `services/statistics.py`, `services/memory.py`)**：
+  - I14 標準化完成後丟棄已被取代的冗餘原欄；整數欄降型為 `int32`；高重複字串欄執行 `sys.intern` 去重。
+  - `business_logic.py` 與 `services/quality_checks.py` 改用輕量字典取代整表 `df.copy()`；`services/statistics.py` 統計完成後移除中間 `set`；新增 `services/memory.py`（`gc.collect()` + Linux `malloc_trim(0)`）。
+- **Excel 串流寫入 (`excel_generator.py`)**：
+  - 啟用 `xlsxwriter` `constant_memory=True` 並直接逐列寫入 `調貨建議` 工作表，避免建構中間 DataFrame；`統計摘要` 調整為列號嚴格遞增寫入。
+- **UI 延遲載入與按需渲染 (`app.py`, `ui/mojibake.py`, `ui/tutorial.py`, `ui/display.py`)**：
+  - 預處理完成後立即釋放 `session_state["_active_file"]["bytes"]` 並共用 Turnday 結果；`ftfy` 改為僅於 `KILO_FIX_MOJIBAKE=1` 時延遲匯入；頂層頁面、導覽分頁與結果工作區改為 `segmented_single` 按需渲染，避免每次互動重跑隱藏分頁與 332KB HTML。
+
+---
+
 ## v2.42.0 (2026-12-31)
 
 ### 介面全面重設：左控右看 · 一站式調貨工作台

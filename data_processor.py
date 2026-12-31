@@ -5,15 +5,19 @@
 新增：預設店舖資料（OM、Type等），當用戶上載的Excel缺少這些資料時自動填充
 """
 
-import pandas as pd
 import json
+import logging
+import sys
 from pathlib import Path
 from typing import Dict, List, Tuple, Optional
-import logging
+
+import numpy as np
+import pandas as pd
 
 from config import (
     REQUIRED_COLUMNS, OPTIONAL_COLUMNS, INTEGER_COLUMNS, STRING_COLUMNS,
     OUTLIER_CAP, FILE_SIZE_LIMIT_BYTES, MAX_UPLOAD_MB, MAX_ROWS,
+    IS_RENDER_RUNTIME,
 )
 
 logger = logging.getLogger(__name__)
@@ -127,8 +131,7 @@ class DataProcessor:
         return text if text else "N/A"
 
     def _normalize_i14_dataframe(self, df: pd.DataFrame) -> pd.DataFrame:
-        """將 I14 報表欄位標準化為系統共用欄位格式。"""
-        df = df.copy()
+        """將 I14 報表欄位標準化為系統共用欄位格式，並丟棄已被取代的冗餘原欄。"""
 
         # SKU -> Article（處理因尾部註腳導致 pandas 讀成 float 如 111134902001.0 的情況）
         def _clean_sku(val) -> str:
@@ -230,6 +233,17 @@ class DataProcessor:
                 self._extract_i14_description(item_shop, sku, site)
                 for item_shop, sku, site in zip(first_col, sku_series, site_series)
             ]
+
+        # 丟棄已被標準欄位取代的 I14 原始欄位，降低 DataFrame 記憶體佔用
+        _I14_SUPERSEDED_COLS = (
+            'Item_Shop', 'SKU', 'Site Code', 'Shop Nature',
+            'Adj. Safety Stock', 'Shop Stock Qty (CM)', 'Shop Blocked Qty (CM)',
+            'Shop Pending Receive (±7 days)', 'Shop On Order PO Qty (CM)',
+            'Sold Qty (M-2)', 'Sold Qty (M-1)', 'Sold Qty (CM - MTD)',
+        )
+        drop_cols = [c for c in _I14_SUPERSEDED_COLS if c in df.columns]
+        if drop_cols:
+            df = df.drop(columns=drop_cols)
 
         logger.info(f"已識別為 I14 報表格式並完成欄位標準化（共 {len(df)} 筆）")
         return df
@@ -450,26 +464,32 @@ class DataProcessor:
         
         return True, ""
     
-    def convert_data_types(self, df: pd.DataFrame) -> pd.DataFrame:
+    def convert_data_types(self, df: pd.DataFrame, *, copy: bool = True) -> pd.DataFrame:
         """
         轉換數據類型並處理錯誤
         
         Args:
             df: 輸入DataFrame
+            copy: 是否先複製 DataFrame（內部預處理流程可設 False 省記憶體）
             
         Returns:
             處理後的DataFrame
         """
-        df_processed = df.copy()
+        df_processed = df.copy() if copy else df
         
         if 'Notes' not in df_processed.columns:
             df_processed['Notes'] = ""
         
-        # 處理整數欄位
+        # 處理整數欄位（int32 足夠容納 OUTLIER_CAP，記憶體減半）
         for col in self.integer_columns:
             if col in df_processed.columns:
                 # 轉換為數值，錯誤值設為0
-                df_processed[col] = pd.to_numeric(df_processed[col], errors='coerce').fillna(0).astype(int)
+                df_processed[col] = (
+                    pd.to_numeric(df_processed[col], errors='coerce')
+                    .fillna(0)
+                    .clip(-2_000_000_000, 2_000_000_000)
+                    .astype(np.int32)
+                )
         
         # 處理字符串欄位
         for col in self.string_columns:
@@ -620,9 +640,9 @@ class DataProcessor:
         if 'Last Month Sold Qty' in df_processed.columns and 'MTD Sold Qty' in df_processed.columns:
             df_processed['Effective Sold Qty'] = (
                 df_processed['Last Month Sold Qty'] + df_processed['MTD Sold Qty']
-            )
+            ).astype(np.int32)
         else:
-            df_processed['Effective Sold Qty'] = 0
+            df_processed['Effective Sold Qty'] = np.int32(0)
         
         logger.info("有效銷量計算完成")
         return df_processed
@@ -635,10 +655,11 @@ class DataProcessor:
         """
         limit = MAX_ROWS
         if limit and len(df) > limit:
+            ram_hint = "512MB" if IS_RENDER_RUNTIME else "1GB"
             raise ValueError(
                 f"資料量超出雲端上限：{len(df):,} 行 > {limit:,} 行。"
-                f"雲端免費方案約 1GB 記憶體，請先縮小匯出範圍（例如只保留需要的 OM／店舖），"
-                f"或改用本機版執行。若確有需要在雲端放寬，可於 Secrets 設定 "
+                f"雲端免費方案約 {ram_hint} 記憶體，請先縮小匯出範圍（例如只保留需要的 OM／店舖），"
+                f"或改用本機版執行。若確有需要在雲端放寬，可於環境變數／Secrets 設定 "
                 f"KILO_CLOUD_MAX_ROWS（0 = 不限制，風險自負）。"
             )
 
@@ -685,8 +706,8 @@ class DataProcessor:
             'columns': list(self._raw_original_columns) if self._raw_original_columns else [str(c) for c in df.columns],
         }
         
-        # 數據類型轉換
-        df = self.convert_data_types(df)
+        # 數據類型轉換（直接原地處理剛讀入的 DataFrame，避免整表複製）
+        df = self.convert_data_types(df, copy=False)
         
         # 【新增】使用預設店舖資料填充缺失的 OM 和 Type
         # 在數據類型轉換後執行，確保 Site 欄位已標準化
@@ -708,6 +729,11 @@ class DataProcessor:
         if dup_mask.any():
             dup_rows = df.loc[dup_mask, ['Article', 'Site']].head(10).values.tolist()
             raise ValueError(f"數據包含重複的(Article, Site)行，共 {int(dup_mask.sum())} 筆。前10組: {dup_rows}")
+
+        # 字串 intern 去重，大幅降低高重複字串欄位的記憶體佔用
+        for col in ('Article', 'OM', 'RP Type', 'Site', 'Type', 'ALL', 'Notes', 'Article Description'):
+            if col in df.columns:
+                df[col] = [sys.intern(v) if isinstance(v, str) else v for v in df[col].tolist()]
         
         # 記錄處理後統計（全部為可序列化型別，避免 cache / 跨 runtime 崩潰）
         fill_stats = {

@@ -403,3 +403,12 @@ class TestI14FormatSupport:
         assert result_df["Article"].nunique() == 1
         assert result_df["Article"].iloc[0] == "111134902001"
         assert result_df["Article Description"].iloc[0] == "AGED GINGER SHAMPOO, N/A, 600ML"
+
+    def test_i14_drops_superseded_columns_and_uses_int32(self, processor):
+        import numpy as np
+        buf = _df_to_excel_bytes(self._make_i14_df())
+        result_df, _ = processor.preprocess_data(io.BytesIO(buf))
+        for dropped in ("Item_Shop", "SKU", "Site Code", "Shop Stock Qty (CM)", "Sold Qty (M-1)"):
+            assert dropped not in result_df.columns
+        assert result_df["SaSa Net Stock"].dtype == np.int32
+        assert result_df["Effective Sold Qty"].dtype == np.int32

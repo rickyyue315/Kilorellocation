@@ -96,20 +96,89 @@ class ExcelGenerator:
     
     def create_transfer_recommendations_sheet(self, writer, recommendations: List[Dict], mode: str = None):
         """
-        創建調貨建議工作表
+        創建調貨建議工作表（串流寫入模式，避免建構中間 DataFrame 佔用記憶體）
         
         Args:
             writer: ExcelWriter對象
             recommendations: 調貨建議列表
         """
         logger.info("創建調貨建議工作表")
-        
-        # 準備數據
+
         show_d001_col = mode == "精簡SKU(退D001)" if mode else False
-        df_data = []
+        cols = list(EXCEL_COLUMN_ORDER)
+        if show_d001_col:
+            cols.append('D001 Receive Qty')
+
+        workbook = writer.book
+        sheet_name = '調貨建議 (Transfer Recommendations)'
+        worksheet = workbook.add_worksheet(sheet_name)
+        writer.sheets[sheet_name] = worksheet
+
+        header_format = workbook.add_format({
+            'bold': True,
+            'text_wrap': True,
+            'valign': 'top',
+            'fg_color': '#D7E4BC',
+            'border': 1,
+            'font_name': 'Arial',
+            'font_size': 10,
+        })
+        data_format = workbook.add_format({
+            'border': 1,
+            'text_wrap': True,
+            'valign': 'top',
+            'font_name': 'Arial',
+            'font_size': 10,
+        })
+        notes_format = workbook.add_format({
+            'border': 1,
+            'text_wrap': True,
+            'valign': 'top',
+            'font_name': 'Arial',
+            'font_size': 10,
+            'align': 'left',
+        })
+
+        header_formats = []
+        cell_formats = []
+        for idx, col_name in enumerate(cols):
+            style = HIGHLIGHT_COLUMN_STYLES.get(col_name)
+            if style:
+                h_fmt = workbook.add_format({
+                    'bold': True,
+                    'text_wrap': True,
+                    'valign': 'top',
+                    'bg_color': style['header_bg'],
+                    'font_color': '#FFFFFF',
+                    'border': 1,
+                    'font_name': 'Arial',
+                    'font_size': 10,
+                })
+                c_fmt = workbook.add_format({
+                    'border': 1,
+                    'text_wrap': True,
+                    'valign': 'top',
+                    'bg_color': style['bg'],
+                    'font_color': style['font'],
+                    'bold': True,
+                    'font_name': 'Arial',
+                    'font_size': 10,
+                })
+            else:
+                h_fmt = header_format
+                c_fmt = notes_format if col_name == 'Notes' else data_format
+            header_formats.append(h_fmt)
+            cell_formats.append(c_fmt)
+            width = EXCEL_COLUMN_WIDTHS[idx] if col_name != 'D001 Receive Qty' else 18
+            worksheet.set_column(idx, idx, width, c_fmt)
+
+        worksheet.set_default_row(22)
+        worksheet.set_row(0, 40)
+        for col_idx, col_name in enumerate(cols):
+            worksheet.write(0, col_idx, col_name, header_formats[col_idx])
+
         cumulative_received: Dict[tuple, int] = {}
-        for rec in recommendations:
-            # 生成Remark
+        for row_idx, rec in enumerate(recommendations, start=1):
             source_type = rec.get('Source Type', '')
             dest_type = rec.get('Destination Type') or rec.get('Receive Type', '')
             remark = self._generate_remark(source_type, dest_type) if source_type and dest_type else ''
@@ -121,127 +190,41 @@ class ExcelGenerator:
             recv_cum = cumulative_received[recv_key]
             recv_orig = int(rec.get('Receive Original Stock', 0) or 0)
             recv_after = '' if recv_site_key == 'D001' else (recv_orig + recv_cum)
-            
-            row_data = {
-                'Brand': rec.get('Product Hierarchy') or rec.get('Brand') or rec.get('品牌', ''),
-                'Article': rec['Article'],
-                'Product Desc': rec['Product Desc'],
-                'Transfer OM': rec['Transfer OM'],
-                'Transfer Site': rec['Transfer Site'],
-                'Receive OM': rec['Receive OM'],
-                'Receive Site': rec['Receive Site'],
-                'Transfer Qty': qty,
-                'Receive Cumulative Qty': recv_cum,
-                'Receive After Transfer Stock': recv_after,
-                'Transfer Original Stock': rec['Original Stock'],
-                'Transfer After Transfer Stock': rec['After Transfer Stock'],
-                'Transfer Safety Stock': rec['Safety Stock'],
-                'Receive Site Safety Stock': rec.get('Receive Safety Stock', 0),
-                'Remark': remark,
-                'Notes': rec.get('Notes', ''),
-                # 新增銷售數據欄位
-                'Transfer Site Last Month Sold Qty': rec.get('Transfer Site Last Month Sold Qty', 0),
-                'Transfer Site MTD Sold Qty': rec.get('Transfer Site MTD Sold Qty', 0),
-                'Receive Site Last Month Sold Qty': rec.get('Receive Site Last Month Sold Qty', 0),
-                'Receive Site MTD Sold Qty': rec.get('Receive Site MTD Sold Qty', 0),
-                # 新增Receive Original Stock欄位
-                'Receive Original Stock': recv_orig,
-                # 新增 Type 欄位
-                'Transfer Site Type': rec.get('Transfer Site Type', ''),
-                'Receive Site Type': rec.get('Receive Site Type', ''),
-            }
+
+            row_values = [
+                rec.get('Product Hierarchy') or rec.get('Brand') or rec.get('品牌', ''),
+                rec['Article'],
+                rec['Product Desc'],
+                rec['Transfer OM'],
+                rec['Transfer Site'],
+                rec.get('Transfer Site Type', ''),
+                rec.get('Transfer Site Last Month Sold Qty', 0),
+                rec.get('Transfer Site MTD Sold Qty', 0),
+                rec['Original Stock'],
+                rec['Safety Stock'],
+                rec['After Transfer Stock'],
+                rec['Receive OM'],
+                rec['Receive Site'],
+                rec.get('Receive Site Type', ''),
+                rec.get('Receive Site Last Month Sold Qty', 0),
+                rec.get('Receive Site MTD Sold Qty', 0),
+                recv_orig,
+                rec.get('Receive Safety Stock', 0),
+                qty,
+                recv_cum,
+                recv_after,
+                remark,
+                rec.get('Notes', ''),
+            ]
             if show_d001_col:
-                row_data['D001 Receive Qty'] = rec['Transfer Qty']
-            df_data.append(row_data)
-        
-        # 固定欄位順序建構DataFrame
-        cols = list(EXCEL_COLUMN_ORDER)
-        if show_d001_col:
-            cols.append('D001 Receive Qty')
-        df = pd.DataFrame(df_data, columns=cols)
-        
-        # 寫入Excel
-        df.to_excel(writer, sheet_name='調貨建議 (Transfer Recommendations)', index=False)
-        
-        # 獲取工作簿和工作表對象
-        workbook = writer.book
-        worksheet = writer.sheets['調貨建議 (Transfer Recommendations)']
-        
-        # 添加標題格式
-        header_format = workbook.add_format({
-            'bold': True,
-            'text_wrap': True,
-            'valign': 'top',
-            'fg_color': '#D7E4BC',
-            'border': 1,
-            'font_name': 'Arial',
-            'font_size': 10
-        })
-        
-        # 應用標題格式
-        for col_num, value in enumerate(df.columns.values):
-            worksheet.write(0, col_num, value, header_format)
-        
-        # 添加數據格式
-        data_format = workbook.add_format({
-            'border': 1,
-            'text_wrap': True,
-            'valign': 'top',
-            'font_name': 'Arial',
-            'font_size': 10
-        })
-        
-        # Notes欄位的特殊格式（換行和自動高度）
-        notes_format = workbook.add_format({
-            'border': 1,
-            'text_wrap': True,
-            'valign': 'top',
-            'font_name': 'Arial',
-            'font_size': 10,
-            'align': 'left'
-        })
-        
-        # 按欄位順序套用列寬與格式（避免逐格寫入，提高效能）
-        for idx, col_name in enumerate(cols):
-            fmt = notes_format if col_name == 'Notes' else data_format
-            width = EXCEL_COLUMN_WIDTHS[idx] if col_name != 'D001 Receive Qty' else 18
-            worksheet.set_column(idx, idx, width, fmt)
+                row_values.append(rec['Transfer Qty'])
 
-        # 突出顯示指定欄位（標題與整欄數據）
-        for col_idx, col_name in enumerate(cols):
-            style = HIGHLIGHT_COLUMN_STYLES.get(col_name)
-            if not style:
-                continue
-            header_hl_format = workbook.add_format({
-                'bold': True,
-                'text_wrap': True,
-                'valign': 'top',
-                'bg_color': style['header_bg'],
-                'font_color': '#FFFFFF',
-                'border': 1,
-                'font_name': 'Arial',
-                'font_size': 10
-            })
-            cell_hl_format = workbook.add_format({
-                'border': 1,
-                'text_wrap': True,
-                'valign': 'top',
-                'bg_color': style['bg'],
-                'font_color': style['font'],
-                'bold': True,
-                'font_name': 'Arial',
-                'font_size': 10
-            })
-            worksheet.write(0, col_idx, col_name, header_hl_format)
-            for row_idx, value in enumerate(df[col_name], start=1):
-                if pd.isna(value):
-                    worksheet.write_blank(row_idx, col_idx, None, cell_hl_format)
+            for col_idx, raw_val in enumerate(row_values):
+                fmt = cell_formats[col_idx]
+                if raw_val is None or (isinstance(raw_val, float) and (math.isnan(raw_val) or math.isinf(raw_val))):
+                    worksheet.write_blank(row_idx, col_idx, None, fmt)
                 else:
-                    worksheet.write(row_idx, col_idx, value, cell_hl_format)
-
-        # 設定標題行高度與預設行高（避免逐行設定）
-        worksheet.set_row(0, 40)
-        worksheet.set_default_row(22)
+                    worksheet.write(row_idx, col_idx, _safe_excel_val(raw_val), fmt)
     
     def create_summary_dashboard_sheet(self, writer, statistics: Dict,
                                        floor_body_label: Optional[str] = None):
@@ -302,30 +285,48 @@ class ExcelGenerator:
             'font_size': 10
         })
         
-        # 標題
+        # 設定列寬（constant_memory 模式下須於寫入資料前設定欄寬與前面各列列高）
+        worksheet.set_column('A:A', 18)
+        worksheet.set_column('B:B', 12)
+        worksheet.set_column('C:C', 12)
+        worksheet.set_column('D:D', 18)
+        worksheet.set_column('E:E', 14)
+        worksheet.set_column('F:F', 14)
+
+        has_site_counts = (
+            'unique_transfer_sites' in statistics or 'unique_receive_sites' in statistics
+        )
+
+        # 標題（列號嚴格遞增，避免 constant_memory 覆寫遺失）
+        worksheet.set_row(0, 25)
         worksheet.merge_range('A1:B1', '調貨建議統計摘要', title_format)
-        
+
         # KPI橫幅
+        worksheet.set_row(2, 20)
         worksheet.write('A3', '總調貨建議行數', kpi_format)
         worksheet.write('B3', statistics.get('total_recommendations', 0), kpi_value_format)
-        
-        worksheet.write('A4', '總調貨件數', kpi_format)
-        worksheet.write('B4', statistics.get('total_transfer_qty', 0), kpi_value_format)
-        
-        worksheet.write('A5', '涉及產品數量', kpi_format)
-        worksheet.write('B5', statistics.get('unique_articles', 0), kpi_value_format)
-        
-        worksheet.write('A6', '涉及OM數量', kpi_format)
-        worksheet.write('B6', statistics.get('unique_oms', 0), kpi_value_format)
-
-        if 'unique_transfer_sites' in statistics or 'unique_receive_sites' in statistics:
+        if has_site_counts:
             worksheet.write('D3', '涉及出貨店舖數', kpi_format)
             worksheet.write('E3', statistics.get('unique_transfer_sites', 0), kpi_value_format)
+
+        worksheet.set_row(3, 20)
+        worksheet.write('A4', '總調貨件數', kpi_format)
+        worksheet.write('B4', statistics.get('total_transfer_qty', 0), kpi_value_format)
+        if has_site_counts:
             worksheet.write('D4', '涉及接收店舖數', kpi_format)
             worksheet.write('E4', statistics.get('unique_receive_sites', 0), kpi_value_format)
 
+        worksheet.set_row(4, 20)
+        worksheet.write('A5', '涉及產品數量', kpi_format)
+        worksheet.write('B5', statistics.get('unique_articles', 0), kpi_value_format)
+
+        worksheet.set_row(5, 20)
+        worksheet.write('A6', '涉及OM數量', kpi_format)
+        worksheet.write('B6', statistics.get('unique_oms', 0), kpi_value_format)
+
         # 保底主體標示（Safety Stock / Turnday），供輸出檔案追溯計算基準
         if floor_body_label:
+            worksheet.set_row(6, 20)
             worksheet.write('A7', '保底主體', header_format)
             worksheet.merge_range('B7:E7', floor_body_label, data_format)
         
@@ -396,22 +397,6 @@ class ExcelGenerator:
             worksheet.write(f'A{row}', dest_type, data_format)
             worksheet.write(f'B{row}', stats['count'], data_format)
             worksheet.write(f'C{row}', stats['qty'], data_format)
-        
-        # 設定列寬（優化為適中寬度）
-        worksheet.set_column('A:A', 18)
-        worksheet.set_column('B:B', 12)
-        worksheet.set_column('C:C', 12)
-        worksheet.set_column('D:D', 18)
-        worksheet.set_column('E:E', 14)
-        worksheet.set_column('F:F', 14)
-        
-        # 設定行高
-        worksheet.set_row(0, 25)  # 標題行
-        worksheet.set_row(2, 20)  # KPI標題行
-        worksheet.set_row(3, 20)  # KPI值行
-        worksheet.set_row(4, 20)  # KPI值行
-        worksheet.set_row(5, 20)  # KPI值行
-        worksheet.set_row(6, 20)  # KPI值行
     
     def generate_excel_file(self, recommendations: List[Dict], statistics: Dict,
                            output_path: Optional[str] = None,
@@ -440,7 +425,11 @@ class ExcelGenerator:
 
 
         buf = io.BytesIO()
-        with pd.ExcelWriter(buf, engine='xlsxwriter') as writer:
+        with pd.ExcelWriter(
+            buf,
+            engine='xlsxwriter',
+            engine_kwargs={'options': {'constant_memory': True}},
+        ) as writer:
             self.create_transfer_recommendations_sheet(writer, recommendations, mode)
             self.create_summary_dashboard_sheet(writer, statistics, floor_body_label)
             self.create_receive_summary_sheet(writer, recommendations, statistics)
